@@ -9,6 +9,7 @@ CATEGORY_VISUAL = "Визуал и атмосфера"
 CATEGORY_SOUND = "Звук"
 CATEGORY_QOL = "Удобства и интерфейс (QoL)"
 CATEGORY_MISC = "Особое / Прочее"
+CATEGORY_FIXES = "Фиксы и патчи"
 CATEGORY_BALANCE = "Облегчение геймплея (меняют баланс)"
 
 MOD_CATEGORIES: list[str] = [
@@ -16,6 +17,7 @@ MOD_CATEGORIES: list[str] = [
     CATEGORY_SOUND,
     CATEGORY_QOL,
     CATEGORY_MISC,
+    CATEGORY_FIXES,
     CATEGORY_BALANCE,
 ]
 
@@ -43,6 +45,15 @@ OPTIONAL_MODS: list[OptionalModSpec] = [
     OptionalModSpec("modelfix", "Model Gap Fix", "Убирает прозрачные щели между пикселями на моделях предметов.", "Лёгкий", CATEGORY_VISUAL),
     OptionalModSpec("shulkerboxtooltip", "Shulker Box Tooltip", "Предпросмотр содержимого шалкеров в подсказке.", "Лёгкий", CATEGORY_VISUAL),
     OptionalModSpec("appleskin", "AppleSkin", "Показывает восстановление сытости и насыщения у еды.", "Лёгкий", CATEGORY_VISUAL),
+    OptionalModSpec("LivingWind", "Living Wind", "Живые порывы ветра и движение частиц в мире.", "Лёгкий", CATEGORY_VISUAL),
+    OptionalModSpec("rustling_leaves", "Rustling Leaves", "Шуршание и движение листвы на ветру и при касании.", "Лёгкий", CATEGORY_VISUAL),
+    OptionalModSpec("footprintparticle", "FootprintParticle", "Следы от шагов на земле, песке и снегу.", "Лёгкий", CATEGORY_VISUAL),
+    OptionalModSpec("entity_model_features", "[EMF] Entity Model Features", "Кастомные модели мобов (нужен для Fresh Animations, вместе с ETF).", "Лёгкий", CATEGORY_VISUAL),
+    OptionalModSpec("entity_texture_features", "[ETF] Entity Texture Features", "Кастомные текстуры мобов (нужен для Fresh Animations).", "Лёгкий", CATEGORY_VISUAL),
+    OptionalModSpec("holdmyitems", "Hold My Items", "Живые 3D-анимации предметов в руках от первого лица (включать вместе с HMI Fix!).", "Средний", CATEGORY_VISUAL),
+    OptionalModSpec("notenoughanimations", "Not Enough Animations", "Плавные анимации персонажа от третьего лица (еда, карта, лестницы).", "Лёгкий", CATEGORY_VISUAL),
+    OptionalModSpec("CameraOverhaul", "CameraOverhaul", "Мягкий кинематографичный наклон камеры при беге и поворотах.", "Лёгкий", CATEGORY_VISUAL),
+    OptionalModSpec("skinlayers3d", "3D Skin Layers", "Объёмный второй слой скинов игроков.", "Лёгкий", CATEGORY_VISUAL),
     # Звук
     OptionalModSpec("AmbientSounds", "AmbientSounds 6", "Атмосферные звуки природы, леса, пещер и океана.", "Лёгкий", CATEGORY_SOUND),
     OptionalModSpec("sound-physics-remastered", "Sound Physics Remastered", "Реалистичное эхо и отражение звука в пещерах.", "Средний", CATEGORY_SOUND),
@@ -64,11 +75,19 @@ OPTIONAL_MODS: list[OptionalModSpec] = [
     OptionalModSpec("Jade", "Jade", "Информативная подсказка о блоке или мобе под прицелом.", "Лёгкий", CATEGORY_QOL),
     OptionalModSpec("xaerominimap", "Xaero's Minimap", "Миникарта с метками и отображением мобов.", "Лёгкий", CATEGORY_QOL),
     OptionalModSpec("xaeroworldmap", "Xaero's World Map", "Полноэкранная карта исследованного мира.", "Лёгкий", CATEGORY_QOL),
+    OptionalModSpec("smoothswapping", "Smooth Swapping", "Предметы в инвентаре и сундуках плавно перелетают между слотами.", "Лёгкий", CATEGORY_QOL),
+    OptionalModSpec("smoothgui", "Smooth Gui", "Мягкое анимированное появление и закрытие окон и инвентаря.", "Лёгкий", CATEGORY_QOL),
+    OptionalModSpec("immersivehotbar", "Immersive Hotbar", "Плавные живые анимации хотбара.", "Лёгкий", CATEGORY_QOL),
+    OptionalModSpec("smooth_hover", "Smooth Hover", "Плавная анимация наведения курсора на слоты и кнопки.", "Лёгкий", CATEGORY_QOL),
+    OptionalModSpec("chatanimation", "Chat Animation", "Плавное выезжание сообщений в чате.", "Лёгкий", CATEGORY_QOL),
+    OptionalModSpec("blur-neoforge", "Blur+", "Мягкое размытие фона за инвентарём и меню.", "Средний", CATEGORY_QOL),
     # Особое / Прочее
     OptionalModSpec("shadesbro", "Батя", "Самописный персонаж в тёмных очках.", "Лёгкий", CATEGORY_MISC),
     OptionalModSpec("NoChatReports", "No Chat Reports", "Отключает криптоподпись сообщений в чате.", "Лёгкий", CATEGORY_MISC),
     OptionalModSpec("WaystonesTeleportPets", "Waystones Teleport Pets", "Телепортирует прирученных питомцев вместе с игроком.", "Лёгкий", CATEGORY_MISC),
     OptionalModSpec("corpsecurioscompat", "Corpse x Curios Compat", "Сохраняет аксессуары Curios внутри трупа после смерти.", "Лёгкий", CATEGORY_MISC),
+    # Фиксы и патчи
+    OptionalModSpec("hmi-mowzie-fix", "HMI + Mowzie's Mobs Fix", "Фиксит конфликт Hold My Items и Mowzie's Mobs (включай, если включил Hold My Items).", "Лёгкий", CATEGORY_FIXES),
     # Облегчение геймплея (меняют баланс) — выключены во всех пресетах по умолчанию
     OptionalModSpec("FallingTree", "FallingTree", "Рубит всё дерево целиком при сломе одного блока. Меняет баланс (по умолчанию выкл).", "Лёгкий", CATEGORY_BALANCE),
     OptionalModSpec("Simple-Vein-Miner", "Simple Vein Miner", "Добывает всю жилу руды сразу. Меняет баланс (по умолчанию выкл).", "Лёгкий", CATEGORY_BALANCE),
@@ -78,6 +97,25 @@ OPTIONAL_MODS: list[OptionalModSpec] = [
 _BALANCE_DEFAULT_OFF: set[str] = {
     "FallingTree",
     "Simple-Vein-Miner",
+}
+
+_EXTRA_OPTIONAL_OFF: set[str] = {
+    "LivingWind",
+    "rustling_leaves",
+    "footprintparticle",
+    "entity_model_features",
+    "entity_texture_features",
+    "holdmyitems",
+    "hmi-mowzie-fix",
+    "notenoughanimations",
+    "CameraOverhaul",
+    "skinlayers3d",
+    "smoothswapping",
+    "smoothgui",
+    "immersivehotbar",
+    "smooth_hover",
+    "chatanimation",
+    "blur-neoforge",
 }
 
 MOD_PRESETS: dict[str, tuple[str, str, set[str]]] = {
@@ -94,6 +132,7 @@ MOD_PRESETS: dict[str, tuple[str, str, set[str]]] = {
             "swingingsigns",
             "AdvancementPlaques",
             "chat_heads",
+            *_EXTRA_OPTIONAL_OFF,
             *_BALANCE_DEFAULT_OFF,
         },
     ),
@@ -103,12 +142,13 @@ MOD_PRESETS: dict[str, tuple[str, str, set[str]]] = {
         {
             "grassiergrass",
             "SnowRealMagic",
+            *_EXTRA_OPTIONAL_OFF,
             *_BALANCE_DEFAULT_OFF,
         },
     ),
     "max_atmosphere": (
         "Максимум Атмосферы",
-        "Включает все безопасные визуальные и звуковые моды для максимального погружения.",
+        "Включает все безопасные визуальные, звуковые моды и патчи для максимального погружения.",
         {
             *_BALANCE_DEFAULT_OFF,
         },

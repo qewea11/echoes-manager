@@ -217,12 +217,14 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertTrue(states["shadesbro"])
             self.assertTrue(states["particlerain"])
 
-            # Preset: max_fps disables 9 heavy/visual/sound mods + 2 balance-changing mods = 11
+            # Preset: max_fps disables 9 heavy/visual/sound mods + 16 extra optional + 2 balance-changing = 27
             apply_mod_preset(mc_dir, "max_fps")
             states = {e.spec.pattern: e.enabled for e in scan_optional_mods(mc_dir)}
-            self.assertEqual(sum(1 for v in states.values() if not v), 11)
+            self.assertEqual(sum(1 for v in states.values() if not v), 27)
             self.assertFalse(states["FallingTree"])
             self.assertFalse(states["Simple-Vein-Miner"])
+            self.assertFalse(states["holdmyitems"])
+            self.assertFalse(states["hmi-mowzie-fix"])
             self.assertTrue(states["shadesbro"])
 
             # Preset: max_atmosphere enables all visual/QoL optional mods, keeps balance-changing mods OFF

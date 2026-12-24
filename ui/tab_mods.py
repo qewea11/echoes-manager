@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from core.launcher import get_mc_dir
 from core.mods_manager import (
     CATEGORY_BALANCE,
+    CATEGORY_FIXES,
     MOD_CATEGORIES,
     MOD_PRESETS,
     ModEntry,
@@ -223,6 +224,13 @@ class ModsTab(QWidget):
                     f"{cat_enabled}/{cat_installed}",
                     accent_color=PALETTE["warning"],
                     note="Эти моды упрощают выживание (рубка дерева целиком, добыча всей жилы руды). Они выключены во всех пресетах — включай вручную по желанию.",
+                )
+            elif category == CATEGORY_FIXES:
+                section = _CollapsibleCategory(
+                    category,
+                    f"{cat_enabled}/{cat_installed}",
+                    accent_color="#67b7ff",
+                    note="Вспомогательные патчи совместимости между модами.",
                 )
             else:
                 section = _CollapsibleCategory(category, f"{cat_enabled}/{cat_installed}")
