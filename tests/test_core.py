@@ -522,6 +522,24 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertTrue((expected / "mmc-pack.json").exists())
             self.assertTrue((expected / ".minecraft" / "mods" / "test.jar").exists())
 
+    def test_install_sanitizes_java25_flag_and_missing_javapath(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = Path(tmp) / "Echoes"
+            zip_path = Path(tmp) / "pack.zip"
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr(
+                    "instance.cfg",
+                    "[General]\n"
+                    "name=Echoes\n"
+                    "JavaPath=/nonexistent/linux/graalvm-25/bin/java\n"
+                    'JvmArgs="-XX:+UseG1GC -XX:+UseCompactObjectHeaders -XX:MaxGCPauseMillis=50"\n',
+                )
+            install_pack_from_zip(zip_path, inst)
+            cfg = read_instance_cfg(inst / "instance.cfg")
+            self.assertEqual(cfg["JavaPath"], "")
+            self.assertNotIn("UseCompactObjectHeaders", cfg["JvmArgs"])
+            self.assertIn("-XX:+UseG1GC", cfg["JvmArgs"])
+
 
 if __name__ == "__main__":
     unittest.main()

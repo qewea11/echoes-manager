@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 import zipfile
@@ -17,7 +18,9 @@ from core.launcher import (
     USER_AGENT,
     download_file,
     get_mc_dir,
+    read_instance_cfg,
     resolve_target_folder,
+    write_instance_cfg,
 )
 
 # Folders inside .minecraft/ that must NEVER be touched, deleted, or overwritten.
@@ -117,6 +120,9 @@ def _strip_single_wrapper(members: list[str]) -> str:
         p = PurePosixPath(name)
         if not p.parts or p.parts[0] in ("", "."):
             continue
+        # Only directories (entries with at least 2 parts) can be a wrapper directory
+        if len(p.parts) < 2:
+            return ""
         top_levels.add(p.parts[0])
     if len(top_levels) == 1:
         sole = next(iter(top_levels))
@@ -131,6 +137,49 @@ def _is_safe_path(base: Path, target: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _sanitize_instance_cfg_for_local_java(
+    cfg_path: Path,
+    prev_java_path: str,
+    log_cb: Callable[[str], None] | None = None,
+) -> None:
+    """Make an unpacked instance.cfg safe on machines running Java 21 or another OS.
+
+    - Strips `-XX:+UseCompactObjectHeaders` (Java 24/25-only flag that crashes Java 21)
+      unless the active local JavaPath explicitly points to Java 24+.
+    - Preserves the user's previous existing JavaPath if the archive's JavaPath does not
+      exist on this machine (e.g., a Linux `/usr/lib/jvm/...` path unpacked on Windows).
+    """
+    if not cfg_path.exists():
+        return
+    cfg = read_instance_cfg(cfg_path)
+    updates: dict[str, str | int | bool] = {}
+
+    incoming_java = cfg.get("JavaPath", "").strip()
+    active_java = incoming_java
+    if incoming_java and not Path(incoming_java).exists():
+        if prev_java_path and Path(prev_java_path).exists():
+            updates["JavaPath"] = prev_java_path
+            active_java = prev_java_path
+        else:
+            updates["JavaPath"] = ""
+            active_java = ""
+            if log_cb:
+                log_cb("Путь JavaPath из архива не найден на этом ПК — сброшен на автовыбор лаунчера.")
+
+    jvm_args = cfg.get("JvmArgs", "")
+    is_java24_plus = bool(re.search(r"(java|jdk|graalvm|temurin|corretto|zulu)[^/\\]*[-_/](2[4-9]|[3-9]\d)", active_java.lower()))
+    if "UseCompactObjectHeaders" in jvm_args and not is_java24_plus:
+        cleaned = re.sub(r"\s*-XX:\+UseCompactObjectHeaders\b", "", jvm_args)
+        cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+        # Preserve surrounding quotes if originally quoted
+        updates["JvmArgs"] = cleaned
+        if log_cb:
+            log_cb("Убран флаг -XX:+UseCompactObjectHeaders (несовместим с Java 21).")
+
+    if updates:
+        write_instance_cfg(cfg_path, updates)
 
 
 def install_pack_from_zip(
@@ -155,6 +204,10 @@ def install_pack_from_zip(
     instance_path.mkdir(parents=True, exist_ok=True)
     mc_dir = get_mc_dir(instance_path)
     mc_dir.mkdir(parents=True, exist_ok=True)
+
+    existing_cfg = read_instance_cfg(instance_path / "instance.cfg")
+    prev_java_path = existing_cfg.get("JavaPath", "").strip()
+    extracted_instance_cfg = False
 
     stats = {"extracted": 0, "skipped_protected": 0, "skipped_options": 0}
 
@@ -226,9 +279,14 @@ def install_pack_from_zip(
             with zf.open(info, "r") as src, target.open("wb") as dst:
                 shutil.copyfileobj(src, dst)
             stats["extracted"] += 1
+            if target == instance_path / "instance.cfg":
+                extracted_instance_cfg = True
 
             if progress_cb and (idx % 20 == 0 or idx == total):
                 progress_cb(idx, total)
+
+    if extracted_instance_cfg:
+        _sanitize_instance_cfg_for_local_java(instance_path / "instance.cfg", prev_java_path, log_cb=log_cb)
 
     if log_cb:
         log_cb(
