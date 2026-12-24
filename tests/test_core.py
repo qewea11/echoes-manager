@@ -488,6 +488,38 @@ class EchoesCoreTests(unittest.TestCase):
         finally:
             server.stop()
 
+    def test_resolve_target_folder_and_safe_redirect(self) -> None:
+        from core.launcher import DEFAULT_INSTANCE_NAME, resolve_target_folder
+
+        with tempfile.TemporaryDirectory() as tmp:
+            launcher = Path(tmp) / "FreesmLauncher"
+            instances = launcher / "instances"
+            instances.mkdir(parents=True)
+
+            # 1. Selecting launcher root redirects to instances/Echoes of the Realm
+            lr, target = resolve_target_folder(launcher)
+            self.assertEqual(lr, launcher)
+            self.assertEqual(target, instances / DEFAULT_INSTANCE_NAME)
+
+            # 2. Selecting instances/ dir redirects to instances/Echoes of the Realm
+            lr2, target2 = resolve_target_folder(instances)
+            self.assertEqual(lr2, launcher)
+            self.assertEqual(target2, instances / DEFAULT_INSTANCE_NAME)
+
+            # 3. install_pack_from_zip refuses to dump loose files directly into instances/
+            zip_path = Path(tmp) / "pack.zip"
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("instance.cfg", "[General]\nname=Echoes\n")
+                zf.writestr("mmc-pack.json", "{}")
+                zf.writestr(".minecraft/mods/test.jar", b"jar")
+            install_pack_from_zip(zip_path, instances)
+            self.assertFalse((instances / "instance.cfg").exists())
+            self.assertFalse((instances / ".minecraft").exists())
+            expected = instances / DEFAULT_INSTANCE_NAME
+            self.assertTrue((expected / "instance.cfg").exists())
+            self.assertTrue((expected / "mmc-pack.json").exists())
+            self.assertTrue((expected / ".minecraft" / "mods" / "test.jar").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

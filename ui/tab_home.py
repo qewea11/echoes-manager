@@ -26,12 +26,14 @@ from PySide6.QtWidgets import (
 
 from core.config import AppConfig
 from core.launcher import (
+    DEFAULT_INSTANCE_NAME,
     InstanceInfo,
     LauncherInfo,
     detect_launchers,
     download_file,
     fetch_latest_launcher_asset,
     find_instances,
+    resolve_target_folder,
 )
 from core.updater import (
     ReleaseInfo,
@@ -348,20 +350,46 @@ class HomeTab(QWidget):
             self.instance_changed.emit(None)
 
     def _pick_instance_folder(self) -> None:
-        start = self.config.instance_path or str(Path.home())
-        chosen = QFileDialog.getExistingDirectory(self, "Выберите папку инстанса (или .minecraft)", start)
+        start = self.config.launcher_root or self.config.instance_path or str(Path.home())
+        chosen = QFileDialog.getExistingDirectory(
+            self,
+            "Выберите папку лаунчера (FreesmLauncher), instances или конкретного инстанса",
+            start,
+        )
         if not chosen:
             return
-        path = Path(chosen)
-        # If user picked .minecraft directly, step up to the instance folder
-        if path.name.lower() in (".minecraft", "minecraft") and (path.parent / "instance.cfg").exists():
-            path = path.parent
+        launcher_root, target_inst = resolve_target_folder(Path(chosen), DEFAULT_INSTANCE_NAME)
+
+        if launcher_root is not None:
+            self.config.launcher_root = str(launcher_root)
+            self.config.instance_path = str(target_inst)
+            self.config.save()
+            self.refresh_launchers()
+            # Ensure target_inst is selectable even if it doesn't exist on disk yet
+            found_idx = -1
+            for i in range(self.instance_combo.count()):
+                d = self.instance_combo.itemData(i)
+                if isinstance(d, Path) and d == target_inst:
+                    found_idx = i
+                    break
+            if found_idx >= 0:
+                self.instance_combo.setCurrentIndex(found_idx)
+                self._on_instance_selected(found_idx)
+            else:
+                self.instance_combo.blockSignals(True)
+                self.instance_combo.insertItem(0, f"★ {target_inst.name} (новая сборка)", target_inst)
+                self.instance_combo.setCurrentIndex(0)
+                self.instance_combo.blockSignals(False)
+                self._on_instance_selected(0)
+            self._log(f"Лаунчер: {launcher_root} → папка сборки: {target_inst}")
+            return
+
         self.instance_combo.blockSignals(True)
-        self.instance_combo.insertItem(0, f"★ {path.name} (вручную)", path)
+        self.instance_combo.insertItem(0, f"★ {target_inst.name} (вручную)", target_inst)
         self.instance_combo.setCurrentIndex(0)
         self.instance_combo.blockSignals(False)
         self._on_instance_selected(0)
-        self._log(f"Выбран инстанс вручную: {path}")
+        self._log(f"Выбран инстанс вручную: {target_inst}")
 
     def _open_instance_dir(self) -> None:
         path = self.current_instance_path()
@@ -380,7 +408,7 @@ class HomeTab(QWidget):
             QMessageBox.information(
                 self,
                 "Укажите репозиторий",
-                "Укажите реальный GitHub-репозиторий сборки в формате OWNER/REPO (например, MyNick/echoes-of-the-realm).",
+                "Укажите реальный GitHub-репозиторий сборки в формате OWNER/REPO (например, qewea11/echoes-of-the-realm).",
             )
             return
         self._log(f"Проверка обновлений в {repo}…")

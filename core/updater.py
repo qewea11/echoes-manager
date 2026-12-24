@@ -11,7 +11,14 @@ from typing import Callable
 
 import requests
 
-from core.launcher import GITHUB_TIMEOUT, USER_AGENT, download_file, get_mc_dir
+from core.launcher import (
+    DEFAULT_INSTANCE_NAME,
+    GITHUB_TIMEOUT,
+    USER_AGENT,
+    download_file,
+    get_mc_dir,
+    resolve_target_folder,
+)
 
 # Folders inside .minecraft/ that must NEVER be touched, deleted, or overwritten.
 PROTECTED_MC_DIRS = frozenset({"saves", "screenshots", "xaero", "journeymap"})
@@ -137,6 +144,13 @@ def install_pack_from_zip(
     """Safely extract a modpack zip into an instance while NEVER touching saves/screenshots/xaero/journeymap."""
     if not zip_path.exists():
         raise FileNotFoundError(f"Архив не найден: {zip_path}")
+
+    # Safety guard: never unpack directly into a launcher root or instances/ directory
+    if instance_path.name.lower() == "instances" or (instance_path / "instances").is_dir():
+        _, redirected = resolve_target_folder(instance_path, DEFAULT_INSTANCE_NAME)
+        if log_cb:
+            log_cb(f"Создана/выбрана папка инстанса: {redirected}")
+        instance_path = redirected
 
     instance_path.mkdir(parents=True, exist_ok=True)
     mc_dir = get_mc_dir(instance_path)
