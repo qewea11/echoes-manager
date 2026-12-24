@@ -1,0 +1,328 @@
+"""Tab 2: Categorized Optional Mods Toggles & 3 Mod Presets."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.launcher import get_mc_dir
+from core.mods_manager import (
+    CATEGORY_BALANCE,
+    MOD_CATEGORIES,
+    MOD_PRESETS,
+    ModEntry,
+    apply_mod_preset,
+    scan_optional_mods,
+    set_mod_enabled,
+)
+from ui.theme import PALETTE
+
+
+def _impact_color(impact: str) -> str:
+    if impact == "Тяжёлый":
+        return PALETTE["danger"]
+    if impact == "Средний":
+        return PALETTE["warning"]
+    return PALETTE["success"]
+
+
+class _CollapsibleCategory(QWidget):
+    """Lightweight collapsible section header + cards container."""
+
+    def __init__(
+        self,
+        title: str,
+        count_text: str,
+        accent_color: str | None = None,
+        note: str | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._expanded = True
+        self._title = title
+        self._count_text = count_text
+        color = accent_color or PALETTE["accent"]
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 4, 0, 2)
+        layout.setSpacing(6)
+
+        self.toggle_btn = QPushButton(f"▾  {title} ({count_text})")
+        self.toggle_btn.setStyleSheet(
+            f"QPushButton {{"
+            f"  text-align: left;"
+            f"  background-color: {PALETTE['bg_card']};"
+            f"  color: {color};"
+            f"  border: 1px solid {PALETTE['border']};"
+            f"  border-radius: 7px;"
+            f"  padding: 7px 12px;"
+            f"  font-weight: 700;"
+            f"  font-size: 13px;"
+            f"}}"
+            f"QPushButton:hover {{ border-color: {color}; }}"
+        )
+        self.toggle_btn.clicked.connect(self._on_toggle)
+        layout.addWidget(self.toggle_btn)
+
+        self.body = QWidget()
+        self.body.setStyleSheet("background-color: transparent;")
+        self.body_layout = QVBoxLayout(self.body)
+        self.body_layout.setContentsMargins(4, 0, 0, 4)
+        self.body_layout.setSpacing(6)
+        if note:
+            note_lbl = QLabel(note)
+            note_lbl.setObjectName("mutedLabel")
+            note_lbl.setWordWrap(True)
+            note_lbl.setStyleSheet(f"color: {color}; font-size: 12px; padding: 0 4px 2px 4px;")
+            self.body_layout.addWidget(note_lbl)
+        layout.addWidget(self.body)
+
+    def _on_toggle(self) -> None:
+        self._expanded = not self._expanded
+        self.body.setVisible(self._expanded)
+        arrow = "▾" if self._expanded else "▸"
+        self.toggle_btn.setText(f"{arrow}  {self._title} ({self._count_text})")
+
+    def set_expanded(self, expanded: bool) -> None:
+        if self._expanded != expanded:
+            self._on_toggle()
+
+
+class ModsTab(QWidget):
+    status_message = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._instance_path: Path | None = None
+        self._entries: list[ModEntry] = []
+        self._sections: list[tuple[_CollapsibleCategory, list[tuple[str, QFrame]]]] = []
+
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(10)
+
+        # Top preset cards
+        presets_label = QLabel("Быстрые пресеты опциональных модов")
+        presets_label.setObjectName("sectionTitle")
+        root.addWidget(presets_label)
+
+        protect_note = QLabel(
+            "Сюжетные моды, квесты FTB Quests и генерация мира защищены и не отображаются здесь, чтобы ничего не сломать."
+        )
+        protect_note.setObjectName("mutedLabel")
+        protect_note.setWordWrap(True)
+        root.addWidget(protect_note)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(10)
+        for key in ("max_fps", "balanced", "max_atmosphere"):
+            title, desc, _ = MOD_PRESETS[key]
+            card = QFrame()
+            card.setObjectName("presetCard")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 10, 12, 10)
+            cl.setSpacing(6)
+
+            lbl_t = QLabel(title)
+            lbl_t.setStyleSheet(
+                f"font-weight: 700; font-size: 13px; color: {PALETTE['accent'] if key == 'balanced' else PALETTE['text']};"
+            )
+            lbl_d = QLabel(desc)
+            lbl_d.setObjectName("mutedLabel")
+            lbl_d.setWordWrap(True)
+
+            btn = QPushButton("Применить")
+            if key == "balanced":
+                btn.setObjectName("primaryBtn")
+            btn.clicked.connect(lambda _checked=False, k=key: self._apply_preset(k))
+
+            cl.addWidget(lbl_t)
+            cl.addWidget(lbl_d, 1)
+            cl.addWidget(btn)
+            preset_row.addWidget(card, 1)
+        root.addLayout(preset_row)
+
+        # Search + Refresh toolbar
+        toolbar = QHBoxLayout()
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("Поиск по названию, описанию, категории или имени файла…")
+        self.search_edit.textChanged.connect(self._filter_cards)
+        toolbar.addWidget(self.search_edit, 1)
+
+        self.summary_lbl = QLabel("Инстанс не выбран")
+        self.summary_lbl.setObjectName("mutedLabel")
+        toolbar.addWidget(self.summary_lbl)
+
+        btn_refresh = QPushButton("Пересканировать")
+        btn_refresh.clicked.connect(self.refresh)
+        toolbar.addWidget(btn_refresh)
+        root.addLayout(toolbar)
+
+        # Scrollable categorized list of optional mod cards
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.list_container = QWidget()
+        self.list_layout = QVBoxLayout(self.list_container)
+        self.list_layout.setContentsMargins(0, 0, 6, 0)
+        self.list_layout.setSpacing(8)
+        self.list_layout.addStretch(1)
+        self.scroll.setWidget(self.list_container)
+        root.addWidget(self.scroll, 1)
+
+    def set_instance(self, instance_path: Path | None) -> None:
+        self._instance_path = instance_path
+        self.refresh()
+
+    def refresh(self) -> None:
+        while self.list_layout.count():
+            item = self.list_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._sections.clear()
+
+        if not self._instance_path or not self._instance_path.exists():
+            self.summary_lbl.setText("Инстанс не выбран")
+            self.list_layout.addStretch(1)
+            return
+
+        mc_dir = get_mc_dir(self._instance_path)
+        self._entries = scan_optional_mods(mc_dir)
+
+        installed_count = sum(1 for e in self._entries if e.installed)
+        enabled_count = sum(1 for e in self._entries if e.enabled)
+        self.summary_lbl.setText(
+            f"Найдено: {installed_count}/{len(self._entries)} · Включено: {enabled_count}"
+        )
+
+        for category in MOD_CATEGORIES:
+            cat_entries = [e for e in self._entries if e.spec.category == category]
+            if not cat_entries:
+                continue
+            cat_enabled = sum(1 for e in cat_entries if e.enabled)
+            cat_installed = sum(1 for e in cat_entries if e.installed)
+            if category == CATEGORY_BALANCE:
+                section = _CollapsibleCategory(
+                    category,
+                    f"{cat_enabled}/{cat_installed}",
+                    accent_color=PALETTE["warning"],
+                    note="Эти моды упрощают выживание (рубка дерева целиком, добыча всей жилы руды). Они выключены во всех пресетах — включай вручную по желанию.",
+                )
+            else:
+                section = _CollapsibleCategory(category, f"{cat_enabled}/{cat_installed}")
+            cards_info: list[tuple[str, QFrame]] = []
+            for entry in cat_entries:
+                card = self._create_mod_card(entry)
+                section.body_layout.addWidget(card)
+                hay = (
+                    f"{category} {entry.spec.title} {entry.spec.description} "
+                    f"{entry.spec.pattern} {entry.display_filename}"
+                ).lower()
+                cards_info.append((hay, card))
+            self.list_layout.addWidget(section)
+            self._sections.append((section, cards_info))
+
+        self.list_layout.addStretch(1)
+        self._filter_cards(self.search_edit.text())
+
+    def _create_mod_card(self, entry: ModEntry) -> QFrame:
+        card = QFrame()
+        card.setObjectName("modCard")
+        row = QHBoxLayout(card)
+        row.setContentsMargins(12, 9, 12, 9)
+        row.setSpacing(12)
+
+        cb = QCheckBox()
+        cb.setChecked(entry.enabled)
+        cb.setEnabled(entry.installed)
+        cb.toggled.connect(lambda checked, e=entry: self._toggle_mod(e, checked))
+        row.addWidget(cb)
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(2)
+        title_lbl = QLabel(entry.spec.title)
+        title_lbl.setStyleSheet("font-weight: 700; font-size: 13px;")
+        desc_lbl = QLabel(entry.spec.description)
+        desc_lbl.setObjectName("mutedLabel")
+        file_lbl = QLabel(entry.display_filename)
+        file_lbl.setStyleSheet("color: #6b768e; font-size: 11px;")
+        info_col.addWidget(title_lbl)
+        info_col.addWidget(desc_lbl)
+        info_col.addWidget(file_lbl)
+        row.addLayout(info_col, 1)
+
+        badge_color = _impact_color(entry.spec.fps_impact)
+        badge = QLabel(entry.spec.fps_impact)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setMinimumWidth(78)
+        badge.setStyleSheet(
+            f"color: {badge_color}; border: 1px solid {badge_color}; border-radius: 10px; "
+            f"padding: 3px 10px; font-size: 11px; font-weight: 700; background-color: transparent;"
+        )
+        row.addWidget(badge)
+        return card
+
+    def _filter_cards(self, text: str) -> None:
+        query = text.strip().lower()
+        for section, cards_info in self._sections:
+            any_visible = False
+            for hay, card in cards_info:
+                visible = not query or query in hay
+                card.setVisible(visible)
+                if visible:
+                    any_visible = True
+            section.setVisible(any_visible)
+            if query and any_visible:
+                section.set_expanded(True)
+
+    def _toggle_mod(self, entry: ModEntry, enabled: bool) -> None:
+        if not entry.file_path:
+            return
+        try:
+            new_path = set_mod_enabled(entry.file_path, enabled)
+            entry.file_path = new_path
+            entry.enabled = enabled
+            state_txt = "включён" if enabled else "выключен"
+            self.status_message.emit(f"Мод «{entry.spec.title}» {state_txt} ({new_path.name}).")
+            enabled_count = sum(1 for e in self._entries if e.enabled)
+            installed_count = sum(1 for e in self._entries if e.installed)
+            self.summary_lbl.setText(
+                f"Найдено: {installed_count}/{len(self._entries)} · Включено: {enabled_count}"
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Ошибка переключения мода", str(exc))
+            self.refresh()
+
+    def _apply_preset(self, preset_key: str) -> None:
+        if not self._instance_path or not self._instance_path.exists():
+            QMessageBox.warning(self, "Инстанс не выбран", "Сначала выберите инстанс на вкладке «Главная».")
+            return
+        try:
+            mc_dir = get_mc_dir(self._instance_path)
+            stats = apply_mod_preset(mc_dir, preset_key)
+            title = MOD_PRESETS[preset_key][0]
+            self.refresh()
+            msg = (
+                f"Пресет «{title}» применён!\n"
+                f"Включено: {stats['enabled']}, выключено: {stats['disabled']}, изменено файлов: {stats['changed']}."
+            )
+            self.status_message.emit(msg.replace("\n", " "))
+            QMessageBox.information(self, "Пресет применён", msg)
+        except Exception as exc:
+            QMessageBox.warning(self, "Ошибка", str(exc))
