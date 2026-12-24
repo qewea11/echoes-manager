@@ -288,6 +288,17 @@ def install_pack_from_zip(
     if extracted_instance_cfg:
         _sanitize_instance_cfg_for_local_java(instance_path / "instance.cfg", prev_java_path, log_cb=log_cb)
 
+    # Auto-set maxFps in options.txt to (monitor refresh rate + 50)
+    try:
+        from core.graphics_presets import apply_monitor_fps_cap
+
+        hz, target_fps = apply_monitor_fps_cap(mc_dir, offset=50)
+        if log_cb and hz > 0:
+            cap_label = "Без лимита (260)" if target_fps >= 260 else str(target_fps)
+            log_cb(f"Ограничение FPS в options.txt: {cap_label} (монитор {hz} Гц + 50).")
+    except Exception:
+        pass
+
     if log_cb:
         log_cb(
             f"Готово! Извлечено файлов: {stats['extracted']}. "

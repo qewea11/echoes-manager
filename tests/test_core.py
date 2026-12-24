@@ -347,7 +347,8 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertEqual(stats["skipped_options"], 1)
             self.assertEqual((mc_dir / "saves" / "MyWorld" / "level.dat").read_text(encoding="utf-8"), "KEEP_SAVE")
             self.assertEqual((mc_dir / "xaero" / "waypoints" / "wp.txt").read_text(encoding="utf-8"), "KEEP_WP")
-            self.assertEqual((mc_dir / "options.txt").read_text(encoding="utf-8"), "fov:0.9\n")
+            opts_after = (mc_dir / "options.txt").read_text(encoding="utf-8")
+            self.assertIn("fov:0.9", opts_after)
             self.assertTrue((mc_dir / "mods" / "testmod.jar").exists())
             self.assertFalse((mc_dir / "screenshots" / "s1.png").exists())
             self.assertFalse((mc_dir / "journeymap" / "data.json").exists())
@@ -539,6 +540,19 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertEqual(cfg["JavaPath"], "")
             self.assertNotIn("UseCompactObjectHeaders", cfg["JvmArgs"])
             self.assertIn("-XX:+UseG1GC", cfg["JvmArgs"])
+
+    def test_apply_monitor_fps_cap(self) -> None:
+        from core.graphics_presets import apply_monitor_fps_cap, read_options_txt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mc_dir = Path(tmp) / ".minecraft"
+            mc_dir.mkdir(parents=True)
+            (mc_dir / "options.txt").write_text("fov:0.875\nmaxFps:120\n", encoding="utf-8")
+            hz, applied = apply_monitor_fps_cap(mc_dir, offset=50, hz_override=144)
+            self.assertEqual((hz, applied), (144, 194))
+            opts = read_options_txt(mc_dir / "options.txt")
+            self.assertEqual(opts["maxFps"], "194")
+            self.assertEqual(opts["fov"], "0.875")
 
 
 if __name__ == "__main__":

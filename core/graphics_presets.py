@@ -517,3 +517,97 @@ def restore_verified_keybinds(mc_dir: Path) -> int:
     options_path = mc_dir / "options.txt"
     update_options_txt(options_path, VERIFIED_KEYBINDS)
     return len(VERIFIED_KEYBINDS)
+
+
+def detect_monitor_refresh_hz() -> int:
+    """Detect primary monitor refresh rate in Hz (cross-platform, returns 0 on failure)."""
+    import subprocess
+    import sys
+
+    # 1. Try Qt primaryScreen() when a QGuiApplication is active
+    try:
+        from PySide6.QtGui import QGuiApplication
+
+        app = QGuiApplication.instance()
+        if app is not None:
+            screen = app.primaryScreen()
+            if screen is not None:
+                rate = screen.refreshRate()
+                if rate and rate >= 24:
+                    return int(round(rate))
+    except Exception:
+        pass
+
+    # 2. Windows fallback via Win32 EnumDisplaySettingsW
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            class DEVMODEW(ctypes.Structure):
+                _fields_ = [
+                    ("dmDeviceName", ctypes.c_wchar * 32),
+                    ("dmSpecVersion", ctypes.c_ushort),
+                    ("dmDriverVersion", ctypes.c_ushort),
+                    ("dmSize", ctypes.c_ushort),
+                    ("dmDriverExtra", ctypes.c_ushort),
+                    ("dmFields", ctypes.c_ulong),
+                    ("dmPositionX", ctypes.c_long),
+                    ("dmPositionY", ctypes.c_long),
+                    ("dmDisplayOrientation", ctypes.c_ulong),
+                    ("dmDisplayFixedOutput", ctypes.c_ulong),
+                    ("dmColor", ctypes.c_short),
+                    ("dmDuplex", ctypes.c_short),
+                    ("dmYResolution", ctypes.c_short),
+                    ("dmTTOption", ctypes.c_short),
+                    ("dmCollate", ctypes.c_short),
+                    ("dmFormName", ctypes.c_wchar * 32),
+                    ("dmLogPixels", ctypes.c_ushort),
+                    ("dmBitsPerPel", ctypes.c_ulong),
+                    ("dmPelsWidth", ctypes.c_ulong),
+                    ("dmPelsHeight", ctypes.c_ulong),
+                    ("dmDisplayFlags", ctypes.c_ulong),
+                    ("dmDisplayFrequency", ctypes.c_ulong),
+                ]
+
+            dm = DEVMODEW()
+            dm.dmSize = ctypes.sizeof(DEVMODEW)
+            ENUM_CURRENT_SETTINGS = -1
+            if ctypes.windll.user32.EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, ctypes.byref(dm)):
+                if dm.dmDisplayFrequency >= 24:
+                    return int(dm.dmDisplayFrequency)
+        except Exception:
+            pass
+        return 0
+
+    # 3. Linux fallback via xrandr
+    try:
+        proc = subprocess.run(["xrandr", "--query"], capture_output=True, text=True, timeout=4)
+        if proc.returncode == 0:
+            for line in proc.stdout.splitlines():
+                if "*" in line:
+                    m = re.search(r"(\d+(?:\.\d+)?)\s*\*", line)
+                    if m:
+                        hz = int(round(float(m.group(1))))
+                        if hz >= 24:
+                            return hz
+    except Exception:
+        pass
+    return 0
+
+
+def apply_monitor_fps_cap(mc_dir: Path, *, offset: int = 50, hz_override: int | None = None) -> tuple[int, int]:
+    """Set maxFps in options.txt to (monitor Hz + offset), rounded cleanly up to 260 (Unlimited).
+
+    Returns (detected_hz, applied_max_fps). If detection fails, returns (0, 0) without modifying options.txt.
+    """
+    hz = hz_override if hz_override is not None else detect_monitor_refresh_hz()
+    if hz <= 0:
+        return 0, 0
+    target = min(260, max(30, hz + offset))
+    options_path = mc_dir / "options.txt"
+    if options_path.exists():
+        update_options_txt(options_path, {"maxFps": str(target)})
+    else:
+        options_path.parent.mkdir(parents=True, exist_ok=True)
+        options_path.write_text(f"maxFps:{target}\n", encoding="utf-8")
+    return hz, target
