@@ -570,6 +570,49 @@ class EchoesCoreTests(unittest.TestCase):
         self.assertEqual(_select_platform_asset(assets, target_platform="win32")["name"], "EchoesManager.exe")
         self.assertEqual(_select_platform_asset(assets, target_platform="linux")["name"], "EchoesManager")
 
+    def test_manifest_diff_respects_disabled_and_protected(self) -> None:
+        from core.manifest_updater import (
+            ManifestFile,
+            ManifestInfo,
+            compute_sha1,
+            diff_manifest_against_instance,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = Path(tmp) / "Echoes"
+            mods = inst / ".minecraft" / "mods" / "Custom"
+            saves = inst / ".minecraft" / "saves" / "World"
+            mods.mkdir(parents=True)
+            saves.mkdir(parents=True)
+            (saves / "level.dat").write_bytes(b"world")
+
+            same_mod = mods / "opt.jar.disabled"
+            same_mod.write_bytes(b"same-content")
+            same_sha = compute_sha1(same_mod)
+
+            old_mod = mods / "removed_mod.jar"
+            old_mod.write_bytes(b"old")
+
+            manifest = ManifestInfo(
+                version="v1.2.0",
+                pack_name="Echoes",
+                repo="qewea11/echoes-of-the-realm",
+                branch="main",
+                generated_at="2026-12-25T00:00:00Z",
+                managed_roots=[".minecraft/mods"],
+                files=[
+                    ManifestFile(".minecraft/mods/Custom/opt.jar", same_sha, 12, "modrinth", "https://cdn/opt.jar"),
+                    ManifestFile(".minecraft/mods/Custom/new.jar", "deadbeef", 20, "github", "https://raw/new.jar"),
+                    ManifestFile(".minecraft/saves/World/level.dat", "0000", 5, "github", "https://raw/bad"),
+                ],
+            )
+            plan = diff_manifest_against_instance(manifest, inst)
+            # opt.jar matches opt.jar.disabled by SHA-1 -> unchanged
+            self.assertEqual(plan.unchanged, 1)
+            self.assertEqual(plan.skipped_protected, 1)
+            self.assertEqual([f.path for f in plan.to_download], [".minecraft/mods/Custom/new.jar"])
+            self.assertEqual([p.name for p in plan.to_remove], ["removed_mod.jar"])
+
 
 if __name__ == "__main__":
     unittest.main()

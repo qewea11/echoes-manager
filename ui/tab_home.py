@@ -26,6 +26,12 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import APP_VERSION, AppConfig
+from core.manifest_updater import (
+    ManifestInfo,
+    apply_manifest_update,
+    diff_manifest_against_instance,
+    fetch_manifest,
+)
 from core.self_update import (
     ManagerReleaseInfo,
     download_and_apply_manager_update,
@@ -62,6 +68,7 @@ class HomeTab(QWidget):
         self._launchers: list[LauncherInfo] = []
         self._instances: list[InstanceInfo] = []
         self._latest_release: ReleaseInfo | None = None
+        self._latest_manifest: ManifestInfo | None = None
         self._workers: list[TaskWorker] = []
 
         self._build_ui()
@@ -418,9 +425,50 @@ class HomeTab(QWidget):
                 "Укажите реальный GitHub-репозиторий сборки в формате OWNER/REPO (например, qewea11/echoes-of-the-realm).",
             )
             return
+        self._latest_manifest = None
+        self._latest_release = None
         self._log(f"Проверка обновлений в {repo}…")
-        worker = TaskWorker(fetch_latest_release, repo)
-        self._run_worker(worker, self._on_release_checked)
+
+        def _check_task():
+            try:
+                manifest = fetch_manifest(repo)
+                if manifest is not None:
+                    return ("manifest", manifest)
+            except Exception:
+                pass
+            return ("release", fetch_latest_release(repo))
+
+        worker = TaskWorker(_check_task)
+        self._run_worker(worker, self._on_update_checked)
+
+    def _on_update_checked(self, result: tuple[str, object]) -> None:
+        kind, payload = result
+        if kind == "manifest":
+            manifest = payload  # type: ignore[assignment]
+            assert isinstance(manifest, ManifestInfo)
+            self._latest_manifest = manifest
+            inst = self.current_instance_path()
+            if inst is not None:
+                plan = diff_manifest_against_instance(
+                    manifest, inst, keep_options_txt=self.keep_options_cb.isChecked()
+                )
+                mb = plan.download_bytes / (1024 * 1024)
+                self.latest_ver_lbl.setText(
+                    f"Последняя версия: {manifest.version} (дельта: {mb:.1f} МБ, файлов: {len(plan.to_download)})"
+                )
+                self._log(
+                    f"Найден manifest.json {manifest.version}: скачать {len(plan.to_download)} файлов ({mb:.1f} МБ), "
+                    f"без изменений {plan.unchanged}, удалить устаревших {len(plan.to_remove)}."
+                )
+            else:
+                self.latest_ver_lbl.setText(f"Последняя версия: {manifest.version} (manifest)")
+                self._log(f"Найден manifest.json {manifest.version} ({len(manifest.files)} файлов).")
+            self._check_manager_self_update()
+            return
+
+        rel = payload  # type: ignore[assignment]
+        assert isinstance(rel, ReleaseInfo)
+        self._on_release_checked(rel)
 
     def _on_release_checked(self, rel: ReleaseInfo) -> None:
         self._latest_release = rel
@@ -504,6 +552,35 @@ class HomeTab(QWidget):
         inst = self._ensure_target_instance()
         if not inst:
             return
+        if self._latest_manifest is not None:
+            manifest = self._latest_manifest
+            self._save_repo_settings()
+            self.progress_bar.setValue(0)
+            worker = TaskWorker(
+                apply_manifest_update,
+                manifest,
+                inst,
+                keep_options_txt=self.keep_options_cb.isChecked(),
+                pass_callbacks=True,
+            )
+
+            def _done_manifest(stats: dict[str, int]):
+                self.progress_bar.setValue(100)
+                self.config.installed_version = manifest.version
+                self.config.save()
+                self.installed_ver_lbl.setText(f"Установленная версия: {manifest.version}")
+                self.instance_changed.emit(inst)
+                QMessageBox.information(
+                    self,
+                    "Готово",
+                    f"Сборка {manifest.version} обновлена!\n"
+                    f"Скачано: {stats['downloaded']}, без изменений: {stats['unchanged']}, удалено: {stats['removed']}.\n"
+                    f"Миры saves/ не затронуты.",
+                )
+
+            self._run_worker(worker, _done_manifest)
+            return
+
         if not self._latest_release:
             self._check_updates()
             return
