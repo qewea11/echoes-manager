@@ -8,7 +8,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+APP_VERSION = "1.0.0"
 DEFAULT_GITHUB_REPO = "qewea11/echoes-of-the-realm"
+DEFAULT_MANAGER_REPO = "qewea11/echoes-manager"
 
 
 def get_app_data_dir() -> Path:
@@ -36,6 +38,7 @@ class AppConfig:
     """User-editable application settings."""
 
     github_repo: str = DEFAULT_GITHUB_REPO
+    manager_repo: str = DEFAULT_MANAGER_REPO
     direct_zip_url: str = ""
     launcher_root: str = ""
     instance_path: str = ""

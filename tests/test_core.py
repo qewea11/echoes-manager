@@ -554,6 +554,22 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertEqual(opts["maxFps"], "194")
             self.assertEqual(opts["fov"], "0.875")
 
+    def test_self_update_version_and_asset_selection(self) -> None:
+        from core.self_update import _select_platform_asset, is_newer_version
+
+        self.assertTrue(is_newer_version("1.0.0", "v1.0.1"))
+        self.assertTrue(is_newer_version("v1.0.9", "v1.1.0"))
+        self.assertFalse(is_newer_version("1.0.0", "v1.0.0"))
+        self.assertFalse(is_newer_version("1.2.0", "v1.1.9"))
+
+        assets = [
+            {"name": "EchoesManager", "browser_download_url": "https://example.com/linux", "size": 100},
+            {"name": "EchoesManager.exe", "browser_download_url": "https://example.com/win.exe", "size": 200},
+            {"name": "checksums.sha256", "browser_download_url": "https://example.com/sha", "size": 10},
+        ]
+        self.assertEqual(_select_platform_asset(assets, target_platform="win32")["name"], "EchoesManager.exe")
+        self.assertEqual(_select_platform_asset(assets, target_platform="linux")["name"], "EchoesManager")
+
 
 if __name__ == "__main__":
     unittest.main()

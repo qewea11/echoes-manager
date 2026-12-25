@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -24,7 +25,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.config import AppConfig
+from core.config import APP_VERSION, AppConfig
+from core.self_update import (
+    ManagerReleaseInfo,
+    download_and_apply_manager_update,
+    fetch_latest_manager_release,
+    is_newer_version,
+)
 from core.launcher import (
     DEFAULT_INSTANCE_NAME,
     InstanceInfo,
@@ -423,6 +430,68 @@ class HomeTab(QWidget):
         self._log("--- Описание изменений ---")
         self._log(rel.body)
         self._log("--------------------------")
+        self._check_manager_self_update()
+
+    def _check_manager_self_update(self) -> None:
+        mgr_repo = (self.config.manager_repo or "").strip()
+        if not mgr_repo:
+            return
+        worker = TaskWorker(fetch_latest_manager_release, mgr_repo)
+        self._workers.append(worker)
+
+        def _done(mrel: ManagerReleaseInfo | None):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            if mrel is None:
+                return
+            if not is_newer_version(APP_VERSION, mrel.tag):
+                self._log(f"Echoes Manager актуален ({APP_VERSION}).")
+                return
+            size_mb = mrel.size / (1024 * 1024) if mrel.size else 0
+            self._log(f"Доступно обновление Echoes Manager: {APP_VERSION} → {mrel.tag} ({size_mb:.1f} МБ).")
+            ans = QMessageBox.question(
+                self,
+                "Обновление Echoes Manager",
+                f"Доступна новая версия менеджера: {mrel.tag} (установлена {APP_VERSION}).\n"
+                f"Файл: {mrel.asset_name} ({size_mb:.1f} МБ)\n\n"
+                f"Скачать и обновить сейчас?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if ans == QMessageBox.Yes:
+                self._apply_manager_update(mrel)
+
+        def _err(err: str):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            self._log(f"Проверка обновления менеджера пропущена: {err}")
+
+        worker.done_signal.connect(_done)
+        worker.error_signal.connect(_err)
+        worker.start()
+
+    def _apply_manager_update(self, mrel: ManagerReleaseInfo) -> None:
+        self.progress_bar.setValue(0)
+        worker = TaskWorker(download_and_apply_manager_update, mrel, pass_callbacks=True)
+
+        def _done(result: tuple[str, Path]):
+            mode, target = result
+            self.progress_bar.setValue(100)
+            if mode == "restart":
+                QMessageBox.information(
+                    self,
+                    "Обновление готово",
+                    f"Echoes Manager {mrel.tag} скачан. Приложение сейчас перезапустится.",
+                )
+                QApplication.quit()
+            else:
+                QMessageBox.information(
+                    self,
+                    "Обновление скачано",
+                    f"Менеджер запущен из исходников, поэтому бинарник сохранён в:\n{target}",
+                )
+
+        self._run_worker(worker, _done)
 
     def _ensure_target_instance(self) -> Path | None:
         path = self.current_instance_path()
