@@ -574,6 +574,7 @@ class EchoesCoreTests(unittest.TestCase):
         from core.manifest_updater import (
             ManifestFile,
             ManifestInfo,
+            _save_tracked_paths,
             compute_sha1,
             diff_manifest_against_instance,
         )
@@ -590,8 +591,20 @@ class EchoesCoreTests(unittest.TestCase):
             same_mod.write_bytes(b"same-content")
             same_sha = compute_sha1(same_mod)
 
-            old_mod = mods / "removed_mod.jar"
+            old_mod = mods / "removed_from_pack.jar"
             old_mod.write_bytes(b"old")
+
+            user_mod = mods / "friends_own_mod.jar"
+            user_mod.write_bytes(b"keep-me")
+
+            # Simulate previous manifest tracking ONLY opt.jar and removed_from_pack.jar
+            _save_tracked_paths(
+                inst,
+                {
+                    ".minecraft/mods/Custom/opt.jar",
+                    ".minecraft/mods/Custom/removed_from_pack.jar",
+                },
+            )
 
             manifest = ManifestInfo(
                 version="v1.2.0",
@@ -611,7 +624,8 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertEqual(plan.unchanged, 1)
             self.assertEqual(plan.skipped_protected, 1)
             self.assertEqual([f.path for f in plan.to_download], [".minecraft/mods/Custom/new.jar"])
-            self.assertEqual([p.name for p in plan.to_remove], ["removed_mod.jar"])
+            # ONLY removed_from_pack.jar is deleted; friends_own_mod.jar is NEVER touched!
+            self.assertEqual([p.name for p in plan.to_remove], ["removed_from_pack.jar"])
 
 
 if __name__ == "__main__":

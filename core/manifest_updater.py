@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -12,6 +13,8 @@ import requests
 
 from core.launcher import GITHUB_TIMEOUT, USER_AGENT, download_file, get_mc_dir, read_instance_cfg
 from core.updater import PROTECTED_MC_DIRS, _sanitize_instance_cfg_for_local_java, normalize_repo_slug
+
+TRACKED_STATE_FILENAME = ".echoes_manifest_files.json"
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,35 @@ def _resolve_local_path(instance_path: Path, rel_posix: str) -> Path:
     return instance_path.joinpath(*parts)
 
 
+def _load_tracked_paths(instance_path: Path) -> dict[str, str]:
+    """Load mapping of lowercased base path -> original-case base path from previous manifest."""
+    state_file = instance_path / TRACKED_STATE_FILENAME
+    if not state_file.is_file():
+        return {}
+    try:
+        raw = json.loads(state_file.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            result: dict[str, str] = {}
+            for p in raw:
+                orig = _strip_disabled_suffix(str(p).replace("\\", "/"))
+                result[orig.lower()] = orig
+            return result
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {}
+
+
+def _save_tracked_paths(instance_path: Path, managed_base_paths: set[str]) -> None:
+    state_file = instance_path / TRACKED_STATE_FILENAME
+    try:
+        state_file.write_text(
+            json.dumps(sorted(managed_base_paths), indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
 def diff_manifest_against_instance(
     manifest: ManifestInfo,
     instance_path: Path,
@@ -124,6 +156,8 @@ def diff_manifest_against_instance(
     """Compare manifest.json against local instance files using SHA-1.
 
     Respects existing user .jar <-> .jar.disabled toggles for identical mod hashes.
+    Only marks files for removal if they belonged to the PREVIOUSLY installed manifest
+    (so mods/resourcepacks/shaders added manually by the player are NEVER deleted).
     Never touches saves/, screenshots/, xaero/, or journeymap/.
     """
     plan = ManifestPlan()
@@ -168,23 +202,29 @@ def diff_manifest_against_instance(
             plan.to_download.append(entry)
             plan.download_bytes += max(0, entry.size)
 
-    # Identify obsolete files in managed_roots (e.g. removed mods)
-    for root_rel in manifest.managed_roots:
-        local_root = _resolve_local_path(instance_path, root_rel)
-        if not local_root.is_dir():
+    # Only remove files that were tracked by the PREVIOUS manifest AND are gone from the new one.
+    # Manually installed user mods/resourcepacks/shaders are NEVER deleted!
+    prev_tracked = _load_tracked_paths(instance_path)
+    removed_keys = set(prev_tracked.keys()) - managed_base_paths
+    for base_rel_low in sorted(removed_keys):
+        if _is_protected_rel(base_rel_low):
             continue
-        for p in sorted(local_root.rglob("*")):
-            if not p.is_file():
-                continue
-            rel_inside = p.relative_to(local_root).as_posix()
-            full_rel = f"{root_rel}/{rel_inside}"
-            if _is_protected_rel(full_rel):
-                continue
-            # Do not delete shader user configs (.zip.txt) if not managed explicitly
-            if root_rel.lower().endswith("shaderpacks") and p.name.lower().endswith(".zip.txt"):
-                continue
-            if _strip_disabled_suffix(full_rel).lower() not in managed_base_paths:
+        if not any(base_rel_low.startswith(r.lower() + "/") for r in manifest.managed_roots):
+            continue
+        orig_rel = prev_tracked[base_rel_low]
+        candidate = _resolve_local_path(instance_path, orig_rel)
+        for p in (candidate, candidate.with_name(candidate.name + ".disabled")):
+            if p.is_file() and p not in plan.to_remove:
                 plan.to_remove.append(p)
+        parent = candidate.parent
+        if parent.is_dir():
+            target_name_low = candidate.name.lower()
+            for child in parent.iterdir():
+                if not child.is_file():
+                    continue
+                child_base = _strip_disabled_suffix(child.name).lower()
+                if child_base == target_name_low and child not in plan.to_remove:
+                    plan.to_remove.append(child)
 
     return plan
 
@@ -259,6 +299,15 @@ def apply_manifest_update(
                 log_cb(f"Удалён устаревший файл: {old_file.name}")
         except OSError:
             pass
+
+    # Save current manifest's managed paths (preserving original casing) so future updates only prune removed pack files
+    current_managed = {
+        _strip_disabled_suffix(entry.path)
+        for entry in manifest.files
+        if not _is_protected_rel(entry.path)
+        and any(_strip_disabled_suffix(entry.path).lower().startswith(r.lower() + "/") for r in manifest.managed_roots)
+    }
+    _save_tracked_paths(instance_path, current_managed)
 
     if touched_instance_cfg:
         _sanitize_instance_cfg_for_local_java(instance_path / "instance.cfg", prev_java_path, log_cb=log_cb)
