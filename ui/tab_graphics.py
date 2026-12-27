@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -101,7 +103,13 @@ class GraphicsTab(QWidget):
             )
 
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        root = QVBoxLayout(content)
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(14)
 
@@ -115,7 +123,8 @@ class GraphicsTab(QWidget):
         for idx, preset in enumerate(GRAPHICS_PRESETS):
             card = QFrame()
             card.setObjectName("presetCard")
-            card.setMinimumHeight(148)
+            card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+            card.setMinimumHeight(168)
             cl = QVBoxLayout(card)
             cl.setContentsMargins(14, 14, 14, 14)
             cl.setSpacing(8)
@@ -259,6 +268,8 @@ class GraphicsTab(QWidget):
         root.addWidget(opt_card)
 
         root.addStretch(1)
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
 
     def set_instance(self, instance_path: Path | None) -> None:
         self._instance_path = instance_path
