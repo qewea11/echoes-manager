@@ -13,7 +13,12 @@ from typing import Callable
 import requests
 
 from core.launcher import GITHUB_TIMEOUT, USER_AGENT, download_file, get_mc_dir, read_instance_cfg
-from core.updater import PROTECTED_MC_DIRS, _sanitize_instance_cfg_for_local_java, normalize_repo_slug
+from core.updater import (
+    PROTECTED_MC_DIRS,
+    _auto_tune_instance_on_first_install,
+    _sanitize_instance_cfg_for_local_java,
+    normalize_repo_slug,
+)
 
 TRACKED_STATE_FILENAME = ".echoes_manifest_files.json"
 
@@ -288,7 +293,9 @@ def apply_manifest_update(
     mc_dir = get_mc_dir(instance_path)
     mc_dir.mkdir(parents=True, exist_ok=True)
 
-    existing_cfg = read_instance_cfg(instance_path / "instance.cfg")
+    existing_cfg_path = instance_path / "instance.cfg"
+    is_first_install = not existing_cfg_path.exists()
+    existing_cfg = read_instance_cfg(existing_cfg_path)
     prev_java_path = existing_cfg.get("JavaPath", "").strip()
 
     plan = diff_manifest_against_instance(manifest, instance_path, keep_options_txt=keep_options_txt)
@@ -394,6 +401,8 @@ def apply_manifest_update(
 
     if touched_instance_cfg:
         _sanitize_instance_cfg_for_local_java(instance_path / "instance.cfg", prev_java_path, log_cb=log_cb)
+        if is_first_install:
+            _auto_tune_instance_on_first_install(instance_path, log_cb=log_cb)
 
     try:
         from core.graphics_presets import apply_monitor_fps_cap, apply_sodium_cpu_threads

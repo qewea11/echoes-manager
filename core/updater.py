@@ -182,6 +182,39 @@ def _sanitize_instance_cfg_for_local_java(
         write_instance_cfg(cfg_path, updates)
 
 
+def _auto_tune_instance_on_first_install(
+    instance_path: Path,
+    log_cb: Callable[[str], None] | None = None,
+) -> None:
+    """Auto-configure RAM and JVM flags on a brand-new install (safe for existing users)."""
+    cfg_path = instance_path / "instance.cfg"
+    try:
+        from core.java_manager import auto_tune_jvm
+
+        cfg = read_instance_cfg(cfg_path)
+        active_java = cfg.get("JavaPath", "").strip().lower()
+        java_major = 25 if re.search(r"(java|jdk|graalvm|temurin|corretto|zulu)[^/\\]*[-_/](2[5-9]|[3-9]\d)", active_java) else 21
+        tuned = auto_tune_jvm(java_major=java_major)
+        write_instance_cfg(
+            cfg_path,
+            {
+                "OverrideMemory": True,
+                "MinMemAlloc": tuned.ram_mb,
+                "MaxMemAlloc": tuned.ram_mb,
+                "OverrideJavaArgs": True,
+                "JvmArgs": f'"{tuned.jvm_args}"',
+                "IgnoreJavaCompatibility": True,
+            },
+        )
+        if log_cb:
+            log_cb(
+                f"Автонастройка Java выполнена: {tuned.ram_mb} МБ ОЗУ, профиль {tuned.jvm_preset_key} "
+                f"(Java {java_major}, {tuned.cpu_cores} потоков CPU)."
+            )
+    except Exception:
+        pass
+
+
 def install_pack_from_zip(
     zip_path: Path,
     instance_path: Path,
@@ -205,7 +238,9 @@ def install_pack_from_zip(
     mc_dir = get_mc_dir(instance_path)
     mc_dir.mkdir(parents=True, exist_ok=True)
 
-    existing_cfg = read_instance_cfg(instance_path / "instance.cfg")
+    existing_cfg_path = instance_path / "instance.cfg"
+    is_first_install = not existing_cfg_path.exists()
+    existing_cfg = read_instance_cfg(existing_cfg_path)
     prev_java_path = existing_cfg.get("JavaPath", "").strip()
     extracted_instance_cfg = False
 
@@ -287,6 +322,8 @@ def install_pack_from_zip(
 
     if extracted_instance_cfg:
         _sanitize_instance_cfg_for_local_java(instance_path / "instance.cfg", prev_java_path, log_cb=log_cb)
+        if is_first_install:
+            _auto_tune_instance_on_first_install(instance_path, log_cb=log_cb)
 
     # Auto-set maxFps in options.txt to (monitor refresh rate + 50)
     try:
