@@ -708,6 +708,44 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertFalse((inst / ".minecraft" / "mods" / "Utility" / "blur-neoforge.jar").exists())
             self.assertFalse((inst / ".minecraft" / "mods" / "Library" / "midnightlib.jar").exists())
 
+    def test_manifest_mod_version_upgrade_and_dedup(self) -> None:
+        from core.manifest_updater import ManifestFile, ManifestInfo, _mod_stem, compute_sha1, diff_manifest_against_instance
+
+        self.assertEqual(_mod_stem("jei-1.21.1-neoforge-19.21.0.jar"), "jei")
+        self.assertEqual(_mod_stem("jei-1.21.1-neoforge-19.22.0.jar"), "jei")
+        self.assertEqual(_mod_stem("shadesbro-1.0.0.jar.disabled"), "shadesbro")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = Path(tmp) / "Echoes"
+            mods = inst / ".minecraft" / "mods" / "Utility"
+            mods.mkdir(parents=True)
+
+            # Old version of JEI should be replaced when manifest has newer version
+            old_jei = mods / "jei-1.21.1-neoforge-19.21.0.jar"
+            old_jei.write_bytes(b"old-jei")
+
+            # Renamed identical file should NOT be re-downloaded
+            same_file = mods / "renamed_mod-1.0.jar"
+            same_file.write_bytes(b"identical-bytes")
+            same_sha = compute_sha1(same_file)
+
+            manifest = ManifestInfo(
+                version="v1.3.0",
+                pack_name="Echoes",
+                repo="qewea11/echoes-of-the-realm",
+                branch="main",
+                generated_at="2026-12-27T00:00:00Z",
+                managed_roots=[".minecraft/mods"],
+                files=[
+                    ManifestFile(".minecraft/mods/Utility/jei-1.21.1-neoforge-19.22.0.jar", "newhash", 10, "modrinth", "http://x/j"),
+                    ManifestFile(".minecraft/mods/Utility/other_name-1.0.jar", same_sha, 15, "modrinth", "http://x/s"),
+                ],
+            )
+            plan = diff_manifest_against_instance(manifest, inst)
+            self.assertEqual(plan.unchanged, 1)
+            self.assertEqual([f.path for f in plan.to_download], [".minecraft/mods/Utility/jei-1.21.1-neoforge-19.22.0.jar"])
+            self.assertEqual([p.name for p in plan.to_remove], ["jei-1.21.1-neoforge-19.21.0.jar"])
+
 
 if __name__ == "__main__":
     unittest.main()

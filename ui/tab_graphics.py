@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from core.graphics_presets import (
     GRAPHICS_PRESETS,
+    LEGENDARY_ATMOSPHERE_URL,
     RESOURCE_PACK_BASES,
     SHADER_CHOICES,
     VERIFIED_KEYBINDS,
@@ -180,6 +181,9 @@ class GraphicsTab(QWidget):
         self.btn_load_gfx_cat = QPushButton("Загрузить каталог")
         self.btn_load_gfx_cat.clicked.connect(self._load_gfx_catalog)
         opt_hdr.addWidget(self.btn_load_gfx_cat)
+        btn_la = QPushButton("Legendary Atmosphere (CurseForge)")
+        btn_la.clicked.connect(lambda: __import__("webbrowser").open(LEGENDARY_ATMOSPHERE_URL))
+        opt_hdr.addWidget(btn_la)
         ol.addLayout(opt_hdr)
 
         self.opt_gfx_box = QVBoxLayout()

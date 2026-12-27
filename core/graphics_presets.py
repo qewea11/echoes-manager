@@ -104,10 +104,13 @@ GRAPHICS_PRESETS: list[GraphicsPreset] = [
 SHADER_CHOICES: list[tuple[str, str]] = [
     ("Mellow v3.5.1.zip", "Mellow v3.5.1 (Рекомендуемый)"),
     ("Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip", "Bliss v2.1.2 (Атмосферный)"),
-    ("MakeUp-UltraFast-9.6b.zip", "MakeUp UltraFast 9.6b"),
-    ("miniature-shader-2.19.zip", "Miniature Shader 2.19"),
+    ("MakeUp-UltraFast-9.6b.zip", "MakeUp UltraFast 9.6b (Опц.)"),
+    ("miniature-shader-2.19.zip", "Miniature Shader 2.19 (Опц.)"),
+    ("Legendary Atmosphere.zip", "Legendary Atmosphere (Опц., CurseForge)"),
     ("", "Выключить шейдеры"),
 ]
+
+LEGENDARY_ATMOSPHERE_URL = "https://www.curseforge.com/minecraft/shaders/legendary-atmosphere"
 
 BLISS_PRESET_CONFIGS: dict[str, dict[str, str]] = {
     "off": {
@@ -486,10 +489,17 @@ def apply_graphics_preset(mc_dir: Path, preset_key: str) -> list[str]:
 
 def apply_shader_choice(mc_dir: Path, shader_pack: str) -> bool:
     """Switch active shader pack in config/iris.properties (empty string disables shaders)."""
-    ok = _update_iris_properties(mc_dir, shader_pack)
-    if shader_pack and "bliss" in shader_pack.lower():
+    resolved = shader_pack
+    if shader_pack and "legendary" in shader_pack.lower():
+        sp_dir = mc_dir / "shaderpacks"
+        if sp_dir.is_dir():
+            matches = sorted(sp_dir.glob("*Legendary*.zip")) + sorted(sp_dir.glob("*legendary*.zip"))
+            if matches:
+                resolved = matches[0].name
+    ok = _update_iris_properties(mc_dir, resolved)
+    if resolved and "bliss" in resolved.lower():
         _update_bliss_config(mc_dir, "ultra_fast")
-    elif shader_pack and "mellow" in shader_pack.lower():
+    elif resolved and "mellow" in resolved.lower():
         _update_mellow_config(mc_dir, "ultra_fast")
     return ok
 

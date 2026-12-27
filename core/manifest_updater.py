@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -103,6 +104,24 @@ def _strip_disabled_suffix(rel_posix: str) -> str:
     return rel_posix
 
 
+def _mod_stem(filename: str) -> str:
+    """Extract normalized mod base name without .disabled/.jar, loader tags, or version numbers."""
+    name = _strip_disabled_suffix(filename).lower()
+    if name.endswith(".jar"):
+        name = name[:-4]
+    # Remove bracketed MC tags and split at first version token (e.g. -1.21.1, _v2.0, -neoforge-1.2)
+    name = re.sub(r"\+mc\[[^\]]*\]", "", name)
+    name = re.sub(r"[-_+](?:neo)?forge(?:[-_+]|$)", "-", name)
+    name = re.sub(r"[-_+]fabric(?:[-_+]|$)", "-", name)
+    name = re.sub(r"[-_+]mc\d+(?:\.\d+)*", "", name)
+    m = re.match(r"^([a-z][a-z0-9_.\s]*?)[-_+]+v?\d+(?:\.\d+)*", name)
+    if m:
+        stem = m.group(1)
+    else:
+        stem = name
+    return re.sub(r"[^a-z0-9]", "", stem)
+
+
 def _is_protected_rel(rel_posix: str) -> bool:
     parts = [p.lower() for p in PurePosixPath(rel_posix).parts]
     if not parts:
@@ -187,7 +206,7 @@ def diff_manifest_against_instance(
             else target.with_name(target.name + ".disabled")
         )
 
-        # Match either exact path or toggled .disabled variant with identical SHA-1
+        # Match either exact path, toggled .disabled variant, OR any file in same dir with identical SHA-1
         matched_local = False
         for candidate in (target, alt_target):
             if candidate.is_file():
@@ -198,11 +217,35 @@ def diff_manifest_against_instance(
                 except OSError:
                     continue
 
+        if not matched_local and entry.sha1 and target.parent.is_dir():
+            for existing in target.parent.iterdir():
+                if not existing.is_file():
+                    continue
+                try:
+                    if existing.stat().st_size == entry.size and compute_sha1(existing) == entry.sha1:
+                        matched_local = True
+                        break
+                except OSError:
+                    continue
+
         if matched_local:
             plan.unchanged += 1
         else:
             plan.to_download.append(entry)
             plan.download_bytes += max(0, entry.size)
+            # If upgrading a mod to a newer version, replace its old .jar / .jar.disabled in the same folder
+            if entry.path.lower().startswith(".minecraft/mods/") and target.name.lower().endswith((".jar", ".jar.disabled")):
+                new_stem = _mod_stem(target.name)
+                if len(new_stem) >= 3 and target.parent.is_dir():
+                    for existing in target.parent.iterdir():
+                        if not existing.is_file():
+                            continue
+                        if existing in (target, alt_target) or existing in plan.to_remove:
+                            continue
+                        if not existing.name.lower().endswith((".jar", ".jar.disabled")):
+                            continue
+                        if _mod_stem(existing.name) == new_stem:
+                            plan.to_remove.append(existing)
 
     # Only remove files that were tracked by the PREVIOUS manifest AND are gone from the new one.
     # Manually installed user mods/resourcepacks/shaders are NEVER deleted!
