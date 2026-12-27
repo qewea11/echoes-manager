@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 DEFAULT_GITHUB_REPO = "qewea11/echoes-of-the-realm"
 DEFAULT_MANAGER_REPO = "qewea11/echoes-manager"
 
