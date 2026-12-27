@@ -460,20 +460,96 @@ class ModsTab(QWidget):
             sync_hmi_mowzie_fix(mc_dir)
             self._active_preset_key = preset_key
             self._refresh_preset_highlight()
-            title = MOD_PRESETS[preset_key][0]
+            title, _, disabled_patterns = MOD_PRESETS[preset_key]
+            disabled_low = {p.lower() for p in disabled_patterns}
             self.refresh()
-            extra = (
-                f"\n\nНе скачано опциональных модов: {stats['missing']}. "
-                f"Нажми «Загрузить каталог» → «Скачать» рядом с нужным модом."
-                if stats["missing"] > 0
-                else ""
-            )
+
+            # Find mods that this preset wants ENABLED but are not installed locally
+            missing_for_preset = [
+                e for e in self._entries
+                if not e.installed and e.spec.pattern.lower() not in disabled_low
+            ]
+            if not missing_for_preset:
+                msg = (
+                    f"Пресет «{title}» применён!\n"
+                    f"Включено: {stats['enabled']}, выключено: {stats['disabled']}, изменено файлов: {stats['changed']}."
+                )
+                self.status_message.emit(msg.replace("\n", " "))
+                QMessageBox.information(self, "Пресет применён", msg)
+                return
+
+            names_preview = "\n".join(f"• {e.spec.title}" for e in missing_for_preset[:12])
+            if len(missing_for_preset) > 12:
+                names_preview += f"\n• …и ещё {len(missing_for_preset) - 12}"
+
             msg = (
-                f"Пресет «{title}» применён!\n"
-                f"Включено: {stats['enabled']}, выключено: {stats['disabled']}, изменено файлов: {stats['changed']}."
-                f"{extra}"
+                f"Пресет «{title}» применён к установленным модам "
+                f"(включено: {stats['enabled']}, выключено: {stats['disabled']}, изменено: {stats['changed']}).\n\n"
+                f"Не хватает {len(missing_for_preset)} мод(ов) для полного пресета:\n{names_preview}\n\n"
+                f"Докачать недостающие моды прямо сейчас?"
             )
-            self.status_message.emit(msg.replace("\n", " "))
-            QMessageBox.information(self, "Пресет применён", msg)
+            self.status_message.emit(f"Пресет «{title}»: не хватает {len(missing_for_preset)} мод(ов).")
+            ans = QMessageBox.question(
+                self,
+                f"Докачать моды для «{title}»?",
+                msg,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if ans == QMessageBox.Yes:
+                self._download_missing_for_preset(missing_for_preset, title)
         except Exception as exc:
             QMessageBox.warning(self, "Ошибка", str(exc))
+
+    def _download_missing_for_preset(self, missing_entries: list[ModEntry], preset_title: str) -> None:
+        if not self._instance_path:
+            return
+        inst = self._instance_path
+
+        def _task(log_cb=None):
+            if not self._catalog_mods:
+                if log_cb:
+                    log_cb("Загружаю каталог из manifest.json…")
+                manifest = fetch_manifest(DEFAULT_GITHUB_REPO)
+                if manifest is None:
+                    raise RuntimeError("manifest.json не найден в репозитории.")
+                items = parse_optional_catalog({"optional_catalog": manifest.optional_catalog})
+                self._catalog_mods = {it.key.lower(): it for it in items if it.kind == "mod"}
+
+            downloaded = 0
+            deps_total = 0
+            skipped: list[str] = []
+            for e in missing_entries:
+                cat_item = self._catalog_mods.get(e.spec.pattern.lower())
+                if cat_item is None:
+                    skipped.append(e.spec.title)
+                    continue
+                res = download_optional_item(inst, cat_item, log_cb=log_cb)
+                downloaded += res["files"]
+                deps_total += res["deps"]
+            sync_hmi_mowzie_fix(get_mc_dir(inst))
+            return downloaded, deps_total, skipped
+
+        worker = TaskWorker(_task, pass_callbacks=True)
+        self._workers.append(worker)
+        worker.log_signal.connect(self.status_message.emit)
+
+        def _done(result):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            downloaded, deps_total, skipped = result
+            self.refresh()
+            summary = f"Для пресета «{preset_title}» скачано модов: {downloaded}, зависимостей: {deps_total}."
+            if skipped:
+                summary += f"\nНе найдены в каталоге ({len(skipped)}): " + ", ".join(skipped[:8])
+            self.status_message.emit(summary.replace("\n", " "))
+            QMessageBox.information(self, "Готово", summary)
+
+        def _err(err: str):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            QMessageBox.warning(self, "Ошибка докачки", err)
+
+        worker.done_signal.connect(_done)
+        worker.error_signal.connect(_err)
+        worker.start()
