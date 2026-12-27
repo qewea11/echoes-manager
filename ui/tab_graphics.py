@@ -146,10 +146,13 @@ class GraphicsTab(QWidget):
         t_kb = QLabel("Раскладка управления без конфликтов")
         t_kb.setObjectName("sectionTitle")
         d_kb = QLabel(
-            "C — зум · G — квесты · H — аксессуары · Mouse5 — камера · B / Alt+C — рюкзак · "
-            "M/N/U/Z/Y/\\ — карта Xaero · R/V — магия · J — голем · X / Alt+1/2/3 — Cataclysm · "
-            "Alt+B/V — Deeper & Darker · Alt+Q — колчан · Alt+R/E / Ctrl+Z/Y — Effortless Building · "
-            "K — история смертей · F6/F7/F8 — Iris · F9 — Dungeon Configs · Ctrl+T — Apotheosis · Num6 — Trade Cycling"
+            "C — зум · G — квесты (FTB Quests) · H — аксессуары (Curios) · Mouse4 — колесо Бати · Mouse5 — смена камеры · "
+            "B / Alt+C — рюкзак · M/N/U/Z/Y/\\ — карта Xaero · R/V — магия (Iron's Spells) · J — голем · "
+            "X / Alt+1/2/3 — Cataclysm · Alt+B/V — Deeper & Darker · Alt+Q — колчан · "
+            "Alt+R (удерж.) / Alt+E / Ctrl+Z / Ctrl+Y — Effortless Building · "
+            "Alt+J / Alt+M / Alt+K — Mebahel's RPG (журнал / карта / компаньоны) · "
+            "K — история смертей (Corpse) · F6/F7/F8 — шейдеры Iris · F9 — Dungeon Configs · "
+            "Ctrl+T — Apotheosis · Num6 — Trade Cycling"
         )
         d_kb.setObjectName("mutedLabel")
         d_kb.setWordWrap(True)
@@ -163,6 +166,30 @@ class GraphicsTab(QWidget):
         btn_kb.clicked.connect(self._restore_keybinds)
         kb.addWidget(btn_kb)
         root.addWidget(kb_card)
+
+        # Optional Resource Packs & Shaders Downloader Card
+        opt_card = QFrame()
+        opt_card.setObjectName("card")
+        ol = QVBoxLayout(opt_card)
+        ol.setContentsMargins(14, 12, 14, 12)
+        ol.setSpacing(8)
+        opt_hdr = QHBoxLayout()
+        t_opt = QLabel("Дополнительные ресурспаки и шейдеры (по желанию)")
+        t_opt.setObjectName("sectionTitle")
+        opt_hdr.addWidget(t_opt, 1)
+        self.btn_load_gfx_cat = QPushButton("Загрузить каталог")
+        self.btn_load_gfx_cat.clicked.connect(self._load_gfx_catalog)
+        opt_hdr.addWidget(self.btn_load_gfx_cat)
+        ol.addLayout(opt_hdr)
+
+        self.opt_gfx_box = QVBoxLayout()
+        self.opt_gfx_box.setSpacing(6)
+        hint_opt = QLabel("Нажмите «Загрузить каталог», чтобы докачать или удалить доп. шейдеры (MakeUp, Miniature) и ресурспаки (Faithful 64x, Better Leaves, Fresh Animations и др.).")
+        hint_opt.setObjectName("mutedLabel")
+        hint_opt.setWordWrap(True)
+        self.opt_gfx_box.addWidget(hint_opt)
+        ol.addLayout(self.opt_gfx_box)
+        root.addWidget(opt_card)
 
         root.addStretch(1)
 
@@ -233,3 +260,95 @@ class GraphicsTab(QWidget):
             "Клавиши восстановлены",
             f"Успешно записано {count} проверенных привязок клавиш в options.txt!",
         )
+
+    def _load_gfx_catalog(self) -> None:
+        from core.config import DEFAULT_GITHUB_REPO
+        from core.manifest_updater import fetch_manifest
+        from core.optional_installer import (
+            download_optional_item,
+            is_user_downloaded,
+            parse_optional_catalog,
+            remove_optional_item,
+        )
+        from ui.workers import TaskWorker
+
+        if not hasattr(self, "_workers"):
+            self._workers = []
+        worker = TaskWorker(fetch_manifest, DEFAULT_GITHUB_REPO)
+        self._workers.append(worker)
+
+        def _done(manifest):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            while self.opt_gfx_box.count():
+                item = self.opt_gfx_box.takeAt(0)
+                w = item.widget()
+                if w:
+                    w.deleteLater()
+            if manifest is None:
+                lbl = QLabel("manifest.json пока не найден в репозитории.")
+                lbl.setObjectName("mutedLabel")
+                self.opt_gfx_box.addWidget(lbl)
+                return
+            items = [
+                it for it in parse_optional_catalog({"optional_catalog": manifest.optional_catalog})
+                if it.kind in ("resourcepack", "shaderpack")
+            ]
+            if not items:
+                lbl = QLabel("Дополнительных ресурспаков и шейдеров в каталоге нет.")
+                lbl.setObjectName("mutedLabel")
+                self.opt_gfx_box.addWidget(lbl)
+                return
+            mc_dir = get_mc_dir(self._instance_path) if self._instance_path else None
+            for it in items:
+                row_w = QFrame()
+                row_w.setObjectName("modCard")
+                rl = QHBoxLayout(row_w)
+                rl.setContentsMargins(10, 6, 10, 6)
+                kind_lbl = "Шейдер" if it.kind == "shaderpack" else "Ресурспак"
+                mb = it.file.size / (1024 * 1024)
+                lbl = QLabel(f"<b>{it.title}</b> <span style='color:#6b768e;'>({kind_lbl} · {mb:.1f} МБ)</span>")
+                rl.addWidget(lbl, 1)
+
+                installed = False
+                if mc_dir:
+                    sub = "shaderpacks" if it.kind == "shaderpack" else "resourcepacks"
+                    installed = (mc_dir / sub / Path(it.file.path).name).is_file()
+
+                if not installed:
+                    btn = QPushButton("Скачать")
+                    btn.setObjectName("primaryBtn")
+                    def _dl(_c=False, item_obj=it):
+                        if not self._instance_path:
+                            return
+                        w2 = TaskWorker(download_optional_item, self._instance_path, item_obj, pass_callbacks=True)
+                        self._workers.append(w2)
+                        w2.done_signal.connect(lambda _s: (self._workers.remove(w2) if w2 in self._workers else None, self._load_gfx_catalog()))
+                        w2.error_signal.connect(lambda e: (self._workers.remove(w2) if w2 in self._workers else None, QMessageBox.warning(self, "Ошибка", e)))
+                        w2.start()
+                    btn.clicked.connect(_dl)
+                    rl.addWidget(btn)
+                elif self._instance_path and is_user_downloaded(self._instance_path, it.key):
+                    btn = QPushButton("Удалить")
+                    btn.setObjectName("dangerBtn")
+                    def _rm(_c=False, key_str=it.key):
+                        if not self._instance_path:
+                            return
+                        remove_optional_item(self._instance_path, key_str)
+                        self._load_gfx_catalog()
+                    btn.clicked.connect(_rm)
+                    rl.addWidget(btn)
+                else:
+                    tag = QLabel("Установлен")
+                    tag.setStyleSheet(f"color:{PALETTE['success']}; font-size:11px; font-weight:700;")
+                    rl.addWidget(tag)
+                self.opt_gfx_box.addWidget(row_w)
+
+        def _err(err: str):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            QMessageBox.warning(self, "Каталог", err)
+
+        worker.done_signal.connect(_done)
+        worker.error_signal.connect(_err)
+        worker.start()

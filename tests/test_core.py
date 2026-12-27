@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 from core.config import AppConfig
 from core.coop_manager import parse_ip_addr_output, parse_ipconfig_output
 from core.graphics_presets import (
-    COMPLEMENTARY_MINIMAL_CONFIG,
+    BLISS_PRESET_CONFIGS,
     SHADER_CHOICES,
     VERIFIED_KEYBINDS,
     apply_graphics_preset,
@@ -206,12 +206,13 @@ class EchoesCoreTests(unittest.TestCase):
             reenabled_path = set_mod_enabled(disabled_path, True)
             self.assertTrue(reenabled_path.name.endswith(".jar"))
 
-            # Preset: balanced disables grassiergrass, SnowRealMagic & balance-changing mods; RyoamicLights is ON
+            # Preset: balanced disables grassiergrass, SnowRealMagic, sound-physics-remastered & balance-changing mods; RyoamicLights is ON
             apply_mod_preset(mc_dir, "balanced")
             states = {e.spec.pattern: e.enabled for e in scan_optional_mods(mc_dir)}
             self.assertFalse(states["grassiergrass"])
             self.assertTrue(states["RyoamicLights"])
             self.assertFalse(states["SnowRealMagic"])
+            self.assertFalse(states["sound-physics-remastered"])
             self.assertFalse(states["FallingTree"])
             self.assertFalse(states["Simple-Vein-Miner"])
             self.assertTrue(states["shadesbro"])
@@ -258,8 +259,9 @@ class EchoesCoreTests(unittest.TestCase):
             (mc_dir / "shaderpacks" / "Mellow v3.5.1.zip.txt").write_text(
                 "shadowMapResolution=1024\nCLOUDS_QUALITY=1\nUSER_CUSTOM_KEY=keep_me\n", encoding="utf-8"
             )
-            (mc_dir / "shaderpacks" / "ComplementaryReimagined_r5.10.1.zip.txt").write_text(
-                "USER_COMP_KEY=stay_here\nBLOOM=true\n", encoding="utf-8"
+            (mc_dir / "shaderpacks" / "Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip").write_bytes(b"zip")
+            (mc_dir / "shaderpacks" / "Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip.txt").write_text(
+                "USER_BLISS_KEY=stay_here\nVOLUMETRIC_FOG=true\n", encoding="utf-8"
             )
             (mc_dir / "config" / "particlerain" / "config.json").write_text(
                 json.dumps({"maxParticleAmount": 1000}), encoding="utf-8"
@@ -273,22 +275,22 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertIn("config/sodium-options.json", touched)
             self.assertIn("config/iris.properties", touched)
             self.assertIn("shaderpacks/Mellow v3.5.1.zip.txt", touched)
-            self.assertIn("shaderpacks/ComplementaryReimagined_r5.10.1.zip.txt", touched)
+            self.assertIn("shaderpacks/Bliss*.zip.txt", touched)
 
             # Verify shader configs merged minimal keys without wiping user-added keys
             mellow_txt = (mc_dir / "shaderpacks" / "Mellow v3.5.1.zip.txt").read_text(encoding="utf-8")
             self.assertIn("USER_CUSTOM_KEY=keep_me", mellow_txt)
             self.assertIn("shadowMapResolution=512", mellow_txt)
 
-            comp_txt = (mc_dir / "shaderpacks" / "ComplementaryReimagined_r5.10.1.zip.txt").read_text(encoding="utf-8")
-            self.assertIn("USER_COMP_KEY=stay_here", comp_txt)
-            for k, v in COMPLEMENTARY_MINIMAL_CONFIG.items():
-                self.assertIn(f"{k}={v}", comp_txt)
+            bliss_txt = (mc_dir / "shaderpacks" / "Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip.txt").read_text(encoding="utf-8")
+            self.assertIn("USER_BLISS_KEY=stay_here", bliss_txt)
+            for k, v in BLISS_PRESET_CONFIGS["ultra_fast"].items():
+                self.assertIn(f"{k}={v}", bliss_txt)
 
-            self.assertTrue(any("ComplementaryReimagined" in s for s, _ in SHADER_CHOICES))
+            self.assertTrue(any("Bliss" in s for s, _ in SHADER_CHOICES))
 
             opts = read_options_txt(mc_dir / "options.txt")
-            self.assertEqual(opts["renderDistance"], "8")
+            self.assertEqual(opts["renderDistance"], "10")
             self.assertEqual(opts["maxFps"], "260")
             self.assertEqual(opts["fov"], "0.5")
 
@@ -626,6 +628,85 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertEqual([f.path for f in plan.to_download], [".minecraft/mods/Custom/new.jar"])
             # ONLY removed_from_pack.jar is deleted; friends_own_mod.jar is NEVER touched!
             self.assertEqual([p.name for p in plan.to_remove], ["removed_from_pack.jar"])
+
+    def test_cp866_decode_hmi_sync_and_render_distances(self) -> None:
+        from core.coop_manager import _decode_cmd_output
+        from core.graphics_presets import GRAPHICS_PRESETS, SHADER_CHOICES
+        from core.mods_manager import sync_hmi_mowzie_fix
+
+        # Render distances: low=8, balanced=10, pretty=12, ultra=14
+        rd = {p.key: p.options["renderDistance"] for p in GRAPHICS_PRESETS}
+        self.assertEqual(rd, {"low": "8", "balanced": "10", "pretty": "12", "ultra": "14"})
+
+        # Bliss included, Complementary removed
+        shader_vals = [v for v, _ in SHADER_CHOICES]
+        self.assertTrue(any("bliss" in v.lower() for v in shader_vals))
+        self.assertFalse(any("complementary" in v.lower() for v in shader_vals))
+
+        # Cyrillic cp866 decoding
+        with patch("sys.platform", "win32"):
+            raw = "Неизвестный адаптер happ-xray:".encode("cp866")
+            self.assertEqual(_decode_cmd_output(raw), "Неизвестный адаптер happ-xray:")
+
+        # HMI + Mowzie's Mobs Fix auto-sync
+        with tempfile.TemporaryDirectory() as tmp:
+            mc_dir = Path(tmp) / ".minecraft"
+            (mc_dir / "mods" / "Utility").mkdir(parents=True)
+            (mc_dir / "mods" / "Mobs").mkdir(parents=True)
+            (mc_dir / "mods" / "Mobs" / "mowziesmobs-1.7.jar").write_bytes(b"m")
+            (mc_dir / "mods" / "Utility" / "holdmyitems-6.0.1.jar").write_bytes(b"h")
+            (mc_dir / "mods" / "Utility" / "hmi-mowzie-fix-1.0.0.jar.disabled").write_bytes(b"f")
+
+            changed, _ = sync_hmi_mowzie_fix(mc_dir)
+            self.assertTrue(changed)
+            self.assertTrue((mc_dir / "mods" / "Utility" / "hmi-mowzie-fix-1.0.0.jar").is_file())
+
+            # Turning HMI off disables the fix automatically
+            (mc_dir / "mods" / "Utility" / "holdmyitems-6.0.1.jar").rename(
+                mc_dir / "mods" / "Utility" / "holdmyitems-6.0.1.jar.disabled"
+            )
+            changed2, _ = sync_hmi_mowzie_fix(mc_dir)
+            self.assertTrue(changed2)
+            self.assertTrue((mc_dir / "mods" / "Utility" / "hmi-mowzie-fix-1.0.0.jar.disabled").is_file())
+
+    def test_optional_installer_user_tracking_and_deps(self) -> None:
+        from core.optional_installer import (
+            OptionalAssetFile,
+            OptionalCatalogItem,
+            download_optional_item,
+            remove_optional_item,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = Path(tmp) / "Echoes"
+            inst.mkdir(parents=True)
+            item = OptionalCatalogItem(
+                key="blur-neoforge",
+                title="Blur+",
+                kind="mod",
+                file=OptionalAssetFile(".minecraft/mods/Utility/blur-neoforge.jar", "", 3, "modrinth", "http://x/b"),
+                deps=[OptionalAssetFile(".minecraft/mods/Library/midnightlib.jar", "", 3, "modrinth", "http://x/m")],
+            )
+
+            def fake_dl(url, dest):
+                dest.write_bytes(b"jar")
+                return dest
+
+            with patch("core.optional_installer.download_file", side_effect=fake_dl):
+                res = download_optional_item(inst, item)
+            self.assertEqual(res, {"files": 1, "deps": 1})
+            self.assertTrue((inst / ".minecraft" / "mods" / "Utility" / "blur-neoforge.jar").is_file())
+            self.assertTrue((inst / ".minecraft" / "mods" / "Library" / "midnightlib.jar").is_file())
+
+            # Cannot remove unknown / non-button-downloaded mod
+            with self.assertRaises(ValueError):
+                remove_optional_item(inst, "some-other-mod")
+
+            # Removing blur-neoforge removes its unused midnightlib dep too
+            rm = remove_optional_item(inst, "blur-neoforge")
+            self.assertEqual(rm, {"files": 1, "deps": 1})
+            self.assertFalse((inst / ".minecraft" / "mods" / "Utility" / "blur-neoforge.jar").exists())
+            self.assertFalse((inst / ".minecraft" / "mods" / "Library" / "midnightlib.jar").exists())
 
 
 if __name__ == "__main__":

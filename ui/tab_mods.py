@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.config import DEFAULT_GITHUB_REPO
 from core.launcher import get_mc_dir
+from core.manifest_updater import fetch_manifest
 from core.mods_manager import (
     CATEGORY_BALANCE,
     CATEGORY_FIXES,
@@ -28,8 +30,17 @@ from core.mods_manager import (
     apply_mod_preset,
     scan_optional_mods,
     set_mod_enabled,
+    sync_hmi_mowzie_fix,
+)
+from core.optional_installer import (
+    OptionalCatalogItem,
+    download_optional_item,
+    is_user_downloaded,
+    parse_optional_catalog,
+    remove_optional_item,
 )
 from ui.theme import PALETTE
+from ui.workers import TaskWorker
 
 
 def _impact_color(impact: str) -> str:
@@ -110,6 +121,8 @@ class ModsTab(QWidget):
         self._instance_path: Path | None = None
         self._entries: list[ModEntry] = []
         self._sections: list[tuple[_CollapsibleCategory, list[tuple[str, QFrame]]]] = []
+        self._catalog_mods: dict[str, OptionalCatalogItem] = {}
+        self._workers: list[TaskWorker] = []
 
         self._build_ui()
 
@@ -169,6 +182,11 @@ class ModsTab(QWidget):
         self.summary_lbl = QLabel("Инстанс не выбран")
         self.summary_lbl.setObjectName("mutedLabel")
         toolbar.addWidget(self.summary_lbl)
+
+        btn_catalog = QPushButton("Загрузить каталог")
+        btn_catalog.setToolTip("Загрузить список доступных для докачки модов из manifest.json")
+        btn_catalog.clicked.connect(self._load_catalog_from_manifest)
+        toolbar.addWidget(btn_catalog)
 
         btn_refresh = QPushButton("Пересканировать")
         btn_refresh.clicked.connect(self.refresh)
@@ -284,6 +302,27 @@ class ModsTab(QWidget):
             f"padding: 3px 10px; font-size: 11px; font-weight: 700; background-color: transparent;"
         )
         row.addWidget(badge)
+
+        # Optional on-demand Download / Remove button
+        pat_low = entry.spec.pattern.lower()
+        if not entry.installed:
+            cat_item = self._catalog_mods.get(pat_low)
+            btn_dl = QPushButton("Скачать")
+            btn_dl.setObjectName("primaryBtn")
+            btn_dl.setMinimumWidth(86)
+            btn_dl.setEnabled(cat_item is not None)
+            if cat_item is None:
+                btn_dl.setToolTip("Нажмите «Загрузить каталог», чтобы получить ссылки на докачку.")
+            else:
+                btn_dl.clicked.connect(lambda _c=False, it=cat_item: self._download_mod(it))
+            row.addWidget(btn_dl)
+        elif self._instance_path and is_user_downloaded(self._instance_path, entry.spec.pattern):
+            btn_rm = QPushButton("Удалить")
+            btn_rm.setObjectName("dangerBtn")
+            btn_rm.setMinimumWidth(86)
+            btn_rm.clicked.connect(lambda _c=False, e=entry: self._remove_mod(e))
+            row.addWidget(btn_rm)
+
         return card
 
     def _filter_cards(self, text: str) -> None:
@@ -307,7 +346,15 @@ class ModsTab(QWidget):
             entry.file_path = new_path
             entry.enabled = enabled
             state_txt = "включён" if enabled else "выключен"
-            self.status_message.emit(f"Мод «{entry.spec.title}» {state_txt} ({new_path.name}).")
+            msg = f"Мод «{entry.spec.title}» {state_txt} ({new_path.name})."
+            if self._instance_path:
+                changed_fix, fix_msg = sync_hmi_mowzie_fix(get_mc_dir(self._instance_path))
+                if changed_fix and fix_msg:
+                    msg += f" {fix_msg}"
+                    self.refresh()
+                    self.status_message.emit(msg)
+                    return
+            self.status_message.emit(msg)
             enabled_count = sum(1 for e in self._entries if e.enabled)
             installed_count = sum(1 for e in self._entries if e.installed)
             self.summary_lbl.setText(
@@ -317,6 +364,79 @@ class ModsTab(QWidget):
             QMessageBox.warning(self, "Ошибка переключения мода", str(exc))
             self.refresh()
 
+    def _load_catalog_from_manifest(self) -> None:
+        worker = TaskWorker(fetch_manifest, DEFAULT_GITHUB_REPO)
+        self._workers.append(worker)
+
+        def _done(manifest):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            if manifest is None:
+                QMessageBox.information(self, "Каталог", "manifest.json пока не найден в репозитории.")
+                return
+            items = parse_optional_catalog({"optional_catalog": manifest.optional_catalog})
+            self._catalog_mods = {it.key.lower(): it for it in items if it.kind == "mod"}
+            self.status_message.emit(f"Загружен каталог опциональных модов: {len(self._catalog_mods)} шт.")
+            self.refresh()
+
+        def _err(err: str):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            QMessageBox.warning(self, "Каталог", f"Не удалось загрузить manifest.json: {err}")
+
+        worker.done_signal.connect(_done)
+        worker.error_signal.connect(_err)
+        worker.start()
+
+    def _download_mod(self, item: OptionalCatalogItem) -> None:
+        if not self._instance_path:
+            return
+        worker = TaskWorker(download_optional_item, self._instance_path, item, pass_callbacks=True)
+        self._workers.append(worker)
+        worker.log_signal.connect(self.status_message.emit)
+
+        def _done(stats):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            self.refresh()
+            QMessageBox.information(
+                self,
+                "Мод скачан",
+                f"«{item.title}» установлен!\nФайлов: {stats['files']}, зависимостей: {stats['deps']}.",
+            )
+
+        def _err(err: str):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            QMessageBox.warning(self, "Ошибка скачивания", err)
+
+        worker.done_signal.connect(_done)
+        worker.error_signal.connect(_err)
+        worker.start()
+
+    def _remove_mod(self, entry: ModEntry) -> None:
+        if not self._instance_path:
+            return
+        ans = QMessageBox.question(
+            self,
+            "Удалить опциональный мод?",
+            f"Удалить «{entry.spec.title}» и его неиспользуемые зависимости?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if ans != QMessageBox.Yes:
+            return
+        try:
+            stats = remove_optional_item(self._instance_path, entry.spec.pattern, log_cb=self.status_message.emit)
+            self.refresh()
+            QMessageBox.information(
+                self,
+                "Удалено",
+                f"«{entry.spec.title}» удалён (файлов: {stats['files']}, зависимостей: {stats['deps']}).",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Ошибка удаления", str(exc))
+
     def _apply_preset(self, preset_key: str) -> None:
         if not self._instance_path or not self._instance_path.exists():
             QMessageBox.warning(self, "Инстанс не выбран", "Сначала выберите инстанс на вкладке «Главная».")
@@ -324,6 +444,7 @@ class ModsTab(QWidget):
         try:
             mc_dir = get_mc_dir(self._instance_path)
             stats = apply_mod_preset(mc_dir, preset_key)
+            sync_hmi_mowzie_fix(mc_dir)
             title = MOD_PRESETS[preset_key][0]
             self.refresh()
             msg = (

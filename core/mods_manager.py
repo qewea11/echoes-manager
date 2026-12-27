@@ -138,10 +138,11 @@ MOD_PRESETS: dict[str, tuple[str, str, set[str]]] = {
     ),
     "balanced": (
         "Баланс (Рекомендуемый)",
-        "Сохраняет атмосферу, динамический свет и удобство, отключая 3D-траву и объёмный снег.",
+        "Сохраняет атмосферу, динамический свет и удобство, отключая 3D-траву, объёмный снег и эхо-звук.",
         {
             "grassiergrass",
             "SnowRealMagic",
+            "sound-physics-remastered",
             *_EXTRA_OPTIONAL_OFF,
             *_BALANCE_DEFAULT_OFF,
         },
@@ -227,6 +228,37 @@ def set_mod_enabled(mod_path: Path, enabled: bool) -> Path:
         mod_path.rename(target)
         return target
     return mod_path
+
+
+# Optional mod pattern -> list of helper/compat mod patterns that should auto-sync or auto-install
+HMI_FIX_PATTERN = "hmi-mowzie-fix"
+HMI_PATTERN = "holdmyitems"
+MOWZIE_PATTERN = "mowziesmobs"
+
+
+def sync_hmi_mowzie_fix(mc_dir: Path) -> tuple[bool, str | None]:
+    """Automatically enable/disable hmi-mowzie-fix based on Hold My Items + Mowzie's Mobs state.
+
+    Returns (changed, message).
+    """
+    mods_dir = mc_dir / "mods"
+    fix_path = _match_mod_file(mods_dir, HMI_FIX_PATTERN)
+    if fix_path is None:
+        return False, None
+
+    hmi_path = _match_mod_file(mods_dir, HMI_PATTERN)
+    mowzie_path = _match_mod_file(mods_dir, MOWZIE_PATTERN)
+    hmi_on = hmi_path is not None and not hmi_path.name.lower().endswith(".disabled")
+    mowzie_on = mowzie_path is not None and not mowzie_path.name.lower().endswith(".disabled")
+    fix_on = not fix_path.name.lower().endswith(".disabled")
+
+    should_enable = hmi_on and mowzie_on
+    if fix_on == should_enable:
+        return False, None
+
+    new_path = set_mod_enabled(fix_path, should_enable)
+    state = "автоматически включён" if should_enable else "автоматически выключен"
+    return True, f"Фикс «HMI + Mowzie's Mobs Fix» {state} ({new_path.name})."
 
 
 def apply_mod_preset(mc_dir: Path, preset_key: str) -> dict[str, int]:

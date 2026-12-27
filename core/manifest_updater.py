@@ -35,6 +35,7 @@ class ManifestInfo:
     generated_at: str
     managed_roots: list[str]
     files: list[ManifestFile]
+    optional_catalog: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -91,6 +92,7 @@ def fetch_manifest(repo: str, branch: str = "main") -> ManifestInfo | None:
         generated_at=str(data.get("generated_at", "")),
         managed_roots=[str(r).replace("\\", "/").rstrip("/") for r in data.get("managed_roots", [])],
         files=files,
+        optional_catalog=list(data.get("optional_catalog", [])) if isinstance(data.get("optional_catalog"), list) else [],
     )
 
 

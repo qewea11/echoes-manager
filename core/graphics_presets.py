@@ -48,7 +48,7 @@ GRAPHICS_PRESETS: list[GraphicsPreset] = [
         subtitle="Оптимальная чёткость с ультра-быстрым шейдером Mellow без просадок.",
         options={
             "graphicsMode": "0",
-            "renderDistance": "8",
+            "renderDistance": "10",
             "simulationDistance": "5",
             "particles": "2",
             "renderClouds": '"false"',
@@ -67,7 +67,7 @@ GRAPHICS_PRESETS: list[GraphicsPreset] = [
         subtitle="Пышная листва, облака, улучшенный дождь и сбалансированный Mellow.",
         options={
             "graphicsMode": "1",
-            "renderDistance": "10",
+            "renderDistance": "12",
             "simulationDistance": "6",
             "particles": "1",
             "renderClouds": '"fast"',
@@ -86,7 +86,7 @@ GRAPHICS_PRESETS: list[GraphicsPreset] = [
         subtitle="Максимальная дальность, объёмные облака, густой дождь и Mellow FANCY.",
         options={
             "graphicsMode": "1",
-            "renderDistance": "12",
+            "renderDistance": "14",
             "simulationDistance": "8",
             "particles": "0",
             "renderClouds": '"true"',
@@ -103,27 +103,41 @@ GRAPHICS_PRESETS: list[GraphicsPreset] = [
 
 SHADER_CHOICES: list[tuple[str, str]] = [
     ("Mellow v3.5.1.zip", "Mellow v3.5.1 (Рекомендуемый)"),
-    ("ComplementaryReimagined_r5.10.1.zip", "Complementary Reimagined r5.10.1 (Мин. конфиг)"),
+    ("Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip", "Bliss v2.1.2 (Атмосферный)"),
     ("MakeUp-UltraFast-9.6b.zip", "MakeUp UltraFast 9.6b"),
     ("miniature-shader-2.19.zip", "Miniature Shader 2.19"),
     ("", "Выключить шейдеры"),
 ]
 
-COMPLEMENTARY_MINIMAL_CONFIG: dict[str, str] = {
-    "shadowDistance": "64.0",
-    "SHADOW_QUALITY": "-1",
-    "DETAIL_QUALITY": "0",
-    "CLOUD_QUALITY": "0",
-    "WATER_QUALITY": "0",
-    "LIGHTSHAFT_QUALI_DEFINE": "0",
-    "BLOOM": "false",
-    "SSAO_QUALI_DEFINE": "0",
-    "FXAA_DEFINE": "-1",
-    "TAA_MODE": "0",
-    "REALTIME_SHADOWS": "false",
-    "ENTITY_SHADOWS": "-1",
-    "BLOCK_REFLECT_QUALITY": "0",
-    "WATER_REFLECT_QUALITY": "0",
+BLISS_PRESET_CONFIGS: dict[str, dict[str, str]] = {
+    "off": {
+        "shadowMapResolution": "1024",
+        "shadowDistance": "64.0",
+        "CLOUD_QUALITY": "0",
+        "WATER_CAUSTICS": "false",
+        "VOLUMETRIC_FOG": "false",
+    },
+    "ultra_fast": {
+        "shadowMapResolution": "1024",
+        "shadowDistance": "80.0",
+        "CLOUD_QUALITY": "1",
+        "WATER_CAUSTICS": "false",
+        "VOLUMETRIC_FOG": "false",
+    },
+    "balanced": {
+        "shadowMapResolution": "1536",
+        "shadowDistance": "112.0",
+        "CLOUD_QUALITY": "1",
+        "WATER_CAUSTICS": "false",
+        "VOLUMETRIC_FOG": "true",
+    },
+    "fancy": {
+        "shadowMapResolution": "2048",
+        "shadowDistance": "160.0",
+        "CLOUD_QUALITY": "2",
+        "WATER_CAUSTICS": "true",
+        "VOLUMETRIC_FOG": "true",
+    },
 }
 
 RESOURCE_PACK_BASES: list[tuple[str, str]] = [
@@ -176,10 +190,15 @@ VERIFIED_KEYBINDS: dict[str, str] = {
     # Quiver
     "key_key.supplementaries.quiver": "key.keyboard.q:ALT",
     # Effortless Building
-    "key_key.effortlessbuilding.mode.desc": "key.keyboard.r:ALT",
-    "key_key.effortlessbuilding.reach.desc": "key.keyboard.e:ALT",
+    "key_key.effortlessbuilding.open_radial_menu": "key.keyboard.r:ALT",
+    "key_key.effortlessbuilding.open_modifiers_screen": "key.keyboard.e:ALT",
     "key_key.effortlessbuilding.undo.desc": "key.keyboard.z:CONTROL",
     "key_key.effortlessbuilding.redo.desc": "key.keyboard.y:CONTROL",
+    # Mebahel's RPG Quests & Batya
+    "key_key.mebahelrpgrquest.open_journal": "key.keyboard.j:ALT",
+    "key_key.mebahelrpgrquest.open_quest_map": "key.keyboard.m:ALT",
+    "key_key.mebahelrpgrquest.open_companions": "key.keyboard.k:ALT",
+    "key_key.shadesbro.ability_wheel": "key.mouse.4",
     # Corpse / Iris / Dungeon Configs / Apotheosis / Trade Cycling
     "key_key.corpse.death_history": "key.keyboard.k",
     "key_iris.keybind.reload": "key.keyboard.f6",
@@ -353,22 +372,27 @@ def _update_mellow_config(mc_dir: Path, profile: str) -> bool:
     return _merge_properties_file(mellow_txt, updates)
 
 
-def _update_complementary_config(mc_dir: Path, *, create_if_zip_present: bool = True) -> list[str]:
-    """Merge minimal performance settings into ComplementaryReimagined*.zip.txt while preserving user keys."""
+def _update_bliss_config(mc_dir: Path, profile: str) -> bool:
+    """Merge performance/quality preset settings into Bliss*.zip.txt while preserving user keys."""
     sp_dir = mc_dir / "shaderpacks"
     if not sp_dir.exists():
-        return []
-
-    touched: list[str] = []
-    targets: list[Path] = sorted(sp_dir.glob("ComplementaryReimagined*.zip.txt"))
-    if not targets and create_if_zip_present:
-        for z in sorted(sp_dir.glob("ComplementaryReimagined*.zip")):
-            targets.append(sp_dir / f"{z.name}.txt")
-
-    for target in targets:
-        if _merge_properties_file(target, COMPLEMENTARY_MINIMAL_CONFIG):
-            touched.append(f"shaderpacks/{target.name}")
+        return False
+    updates = BLISS_PRESET_CONFIGS.get(profile)
+    if not updates:
+        return False
+    targets = sorted(sp_dir.glob("Bliss*.zip"))
+    if not targets:
+        return False
+    touched = False
+    for z in targets:
+        if _merge_properties_file(sp_dir / f"{z.name}.txt", updates):
+            touched = True
     return touched
+
+
+def _update_complementary_config(mc_dir: Path, *, create_if_zip_present: bool = True) -> list[str]:
+    """Kept for backward compatibility; no-op unless ComplementaryReimagined zip is present."""
+    return []
 
 
 def _update_particlerain(mc_dir: Path, density: int) -> bool:
@@ -450,7 +474,8 @@ def apply_graphics_preset(mc_dir: Path, preset_key: str) -> list[str]:
         touched.append("config/iris.properties")
     if _update_mellow_config(mc_dir, preset.mellow_profile):
         touched.append("shaderpacks/Mellow v3.5.1.zip.txt")
-    touched.extend(_update_complementary_config(mc_dir, create_if_zip_present=True))
+    if _update_bliss_config(mc_dir, preset.mellow_profile):
+        touched.append("shaderpacks/Bliss*.zip.txt")
     if _update_particlerain(mc_dir, preset.particle_rain_density):
         touched.append("config/particlerain/config.json")
     if _update_moreculling(mc_dir, preset.better_leaves):
@@ -462,8 +487,8 @@ def apply_graphics_preset(mc_dir: Path, preset_key: str) -> list[str]:
 def apply_shader_choice(mc_dir: Path, shader_pack: str) -> bool:
     """Switch active shader pack in config/iris.properties (empty string disables shaders)."""
     ok = _update_iris_properties(mc_dir, shader_pack)
-    if shader_pack and "complementaryreimagined" in shader_pack.lower():
-        _update_complementary_config(mc_dir, create_if_zip_present=True)
+    if shader_pack and "bliss" in shader_pack.lower():
+        _update_bliss_config(mc_dir, "ultra_fast")
     elif shader_pack and "mellow" in shader_pack.lower():
         _update_mellow_config(mc_dir, "ultra_fast")
     return ok

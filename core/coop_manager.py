@@ -58,6 +58,20 @@ class ZeroTierStatus:
         return self.ipv4_addresses[0] if self.ipv4_addresses else ""
 
 
+def _decode_cmd_output(raw: bytes) -> str:
+    """Decode subprocess bytes cleanly, fixing Russian Windows OEM (cp866) / cp1251 garbling."""
+    if not raw:
+        return ""
+    if sys.platform == "win32":
+        for enc in ("cp866", "utf-8", "cp1251"):
+            try:
+                return raw.decode(enc)
+            except UnicodeDecodeError:
+                continue
+        return raw.decode("cp866", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
 def _run_cmd(args: list[str], timeout: int = 8) -> tuple[int, str, str]:
     kwargs: dict = {}
     if sys.platform == "win32":
@@ -66,12 +80,10 @@ def _run_cmd(args: list[str], timeout: int = 8) -> tuple[int, str, str]:
         proc = subprocess.run(
             args,
             capture_output=True,
-            text=True,
             timeout=timeout,
-            errors="replace",
             **kwargs,
         )
-        return proc.returncode, proc.stdout or "", proc.stderr or ""
+        return proc.returncode, _decode_cmd_output(proc.stdout), _decode_cmd_output(proc.stderr)
     except FileNotFoundError:
         return 127, "", f"Команда не найдена: {args[0]}"
     except subprocess.TimeoutExpired:
