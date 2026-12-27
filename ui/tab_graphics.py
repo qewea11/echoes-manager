@@ -38,7 +38,67 @@ class GraphicsTab(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._instance_path: Path | None = None
+        self._preset_meta_labels: list[tuple[str, QLabel]] = []
+        self._preset_desc_labels: list[tuple[str, QLabel]] = []
         self._build_ui()
+
+    def _selected_shader_info(self) -> tuple[str, str]:
+        """Return (shader_filename, short_display_name) currently picked in shader_combo."""
+        if not hasattr(self, "shader_combo"):
+            return "Mellow v3.5.1.zip", "Mellow"
+        val = str(self.shader_combo.currentData() or "")
+        low = val.lower()
+        if not val:
+            return "", "Выкл"
+        if "bliss" in low:
+            return val, "Bliss"
+        if "mellow" in low:
+            return val, "Mellow"
+        if "makeup" in low:
+            return val, "MakeUp"
+        if "miniature" in low:
+            return val, "Miniature"
+        if "legendary" in low:
+            return val, "Legendary"
+        return val, val.replace(".zip", "")
+
+    def _update_preset_cards_for_shader(self) -> None:
+        shader_val, short_name = self._selected_shader_info()
+        if hasattr(self, "presets_title_lbl"):
+            hdr_shader = short_name if shader_val else "без шейдеров"
+            self.presets_title_lbl.setText(f"Пресеты графики (Sodium + Iris + {hdr_shader} + Particle Rain)")
+
+        desc_map = {
+            "low": "Без шейдеров и лишних частиц — максимум кадров даже на слабой видеокарте.",
+            "balanced": (
+                f"Оптимальная чёткость с быстрым профилем шейдера {short_name} без просадок."
+                if shader_val
+                else "Оптимальная чёткость без шейдеров и лишней нагрузки."
+            ),
+            "pretty": (
+                f"Пышная листва, облака, улучшенный дождь и сбалансированный {short_name}."
+                if shader_val
+                else "Пышная листва, облака и улучшенный дождь без шейдеров."
+            ),
+            "ultra": (
+                f"Максимальная дальность, объёмные облака, густой дождь и {short_name} FANCY."
+                if shader_val
+                else "Максимальная дальность, объёмные облака и густой дождь без шейдеров."
+            ),
+        }
+        preset_by_key = {p.key: p for p in GRAPHICS_PRESETS}
+        for key, lbl in self._preset_desc_labels:
+            lbl.setText(desc_map.get(key, preset_by_key[key].subtitle))
+        for key, lbl in self._preset_meta_labels:
+            p = preset_by_key[key]
+            sh_txt = "Выкл" if (key == "low" or not shader_val) else shader_val
+            lbl.setText(
+                f"Дальность: {p.options['renderDistance']} · "
+                f"Сим.: {p.options['simulationDistance']} · "
+                f"Листва: {p.sodium_leaves} · "
+                f"Шейдер: {sh_txt} · "
+                f"Дождь: {p.particle_rain_density}"
+            )
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -46,9 +106,9 @@ class GraphicsTab(QWidget):
         root.setSpacing(14)
 
         # 4 Graphics Preset Cards in a 2x2 grid
-        t_presets = QLabel("Пресеты графики (Sodium + Iris + Mellow + Particle Rain)")
-        t_presets.setObjectName("sectionTitle")
-        root.addWidget(t_presets)
+        self.presets_title_lbl = QLabel("Пресеты графики (Sodium + Iris + Mellow + Particle Rain)")
+        self.presets_title_lbl.setObjectName("sectionTitle")
+        root.addWidget(self.presets_title_lbl)
 
         grid = QGridLayout()
         grid.setSpacing(10)
@@ -69,6 +129,7 @@ class GraphicsTab(QWidget):
             lbl_d.setObjectName("mutedLabel")
             lbl_d.setWordWrap(True)
             lbl_d.setMinimumHeight(34)
+            self._preset_desc_labels.append((preset.key, lbl_d))
 
             shader_txt = preset.shader_pack or "Выкл"
             meta = QLabel(
@@ -78,8 +139,9 @@ class GraphicsTab(QWidget):
                 f"Шейдер: {shader_txt} · "
                 f"Дождь: {preset.particle_rain_density}"
             )
-            meta.setStyleSheet(f"color: #6b768e; font-size: 11px;")
+            meta.setStyleSheet("color: #6b768e; font-size: 11px;")
             meta.setWordWrap(True)
+            self._preset_meta_labels.append((preset.key, meta))
 
             btn = QPushButton("Применить пресет")
             if preset.key == "balanced":
@@ -110,6 +172,7 @@ class GraphicsTab(QWidget):
         self.shader_combo = QComboBox()
         for value, label in SHADER_CHOICES:
             self.shader_combo.addItem(label, value)
+        self.shader_combo.currentIndexChanged.connect(lambda _idx: self._update_preset_cards_for_shader())
         row_sh.addWidget(self.shader_combo, 1)
         btn_sh = QPushButton("Применить шейдер")
         btn_sh.clicked.connect(self._apply_shader)
@@ -212,12 +275,24 @@ class GraphicsTab(QWidget):
             return
         try:
             touched = apply_graphics_preset(mc_dir, preset_key)
+            # Keep user's currently selected shader pack (e.g. Bliss) for non-"low" presets
+            shader_val, short_name = self._selected_shader_info()
+            if preset_key != "low" and shader_val:
+                apply_shader_choice(mc_dir, shader_val)
+                if "config/iris.properties" not in touched:
+                    touched.append("config/iris.properties")
+                if "bliss" in shader_val.lower():
+                    from core.graphics_presets import _update_bliss_config, get_graphics_preset
+
+                    _update_bliss_config(mc_dir, get_graphics_preset(preset_key).mellow_profile)
+            elif preset_key != "low" and not shader_val:
+                apply_shader_choice(mc_dir, "")
             files_str = ", ".join(touched) if touched else "options.txt"
-            self.status_message.emit(f"Графический пресет применён ({files_str}).")
+            self.status_message.emit(f"Графический пресет применён (шейдер: {short_name}; {files_str}).")
             QMessageBox.information(
                 self,
                 "Пресет применён",
-                f"Настройки графики успешно обновлены!\nИзменённые файлы: {files_str}",
+                f"Настройки графики успешно обновлены (шейдер: {short_name})!\nИзменённые файлы: {files_str}",
             )
         except Exception as exc:
             QMessageBox.warning(self, "Ошибка", str(exc))
