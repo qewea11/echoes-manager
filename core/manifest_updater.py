@@ -279,6 +279,7 @@ def apply_manifest_update(
     instance_path: Path,
     *,
     keep_options_txt: bool = False,
+    monitor_hz_override: int | None = None,
     log_cb: Callable[[str], None] | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
 ) -> dict[str, int]:
@@ -395,12 +396,15 @@ def apply_manifest_update(
         _sanitize_instance_cfg_for_local_java(instance_path / "instance.cfg", prev_java_path, log_cb=log_cb)
 
     try:
-        from core.graphics_presets import apply_monitor_fps_cap
+        from core.graphics_presets import apply_monitor_fps_cap, apply_sodium_cpu_threads
 
-        hz, target_fps = apply_monitor_fps_cap(mc_dir, offset=50)
+        hz, target_fps = apply_monitor_fps_cap(mc_dir, offset=50, hz_override=monitor_hz_override)
         if log_cb and hz > 0:
             cap_label = "Без лимита (260)" if target_fps >= 260 else str(target_fps)
             log_cb(f"Ограничение FPS в options.txt: {cap_label} (монитор {hz} Гц + 50).")
+        threads = apply_sodium_cpu_threads(mc_dir)
+        if log_cb and threads > 0:
+            log_cb(f"Потоки Sodium (chunk_builder_threads): {threads}.")
     except Exception:
         pass
 

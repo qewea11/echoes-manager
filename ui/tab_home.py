@@ -584,11 +584,16 @@ class HomeTab(QWidget):
             manifest = self._latest_manifest
             self._save_repo_settings()
             self.progress_bar.setValue(0)
+            # Detect monitor Hz on the main GUI thread so Qt primaryScreen() works reliably
+            from core.graphics_presets import detect_monitor_refresh_hz
+
+            detected_hz = detect_monitor_refresh_hz()
             worker = TaskWorker(
                 apply_manifest_update,
                 manifest,
                 inst,
                 keep_options_txt=self.keep_options_cb.isChecked(),
+                monitor_hz_override=detected_hz if detected_hz > 0 else None,
                 pass_callbacks=True,
             )
 

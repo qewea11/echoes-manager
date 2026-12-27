@@ -461,17 +461,41 @@ def _toggle_better_leaves_in_options(options_path: Path, enable: bool) -> None:
     update_options_txt(options_path, {"resourcePacks": json.dumps(filtered, ensure_ascii=False)})
 
 
+def apply_sodium_cpu_threads(mc_dir: Path, *, cpu_threads_override: int | None = None) -> int:
+    """Auto-tune Sodium chunk_builder_threads to half of logical CPU cores (clamped 2..12)."""
+    import os
+
+    sodium_path = mc_dir / "config" / "sodium-options.json"
+    if not sodium_path.exists():
+        return 0
+    logical = cpu_threads_override if cpu_threads_override is not None else (os.cpu_count() or 4)
+    recommended = max(2, min(logical // 2, 12))
+    try:
+        data: dict[str, Any] = json.loads(sodium_path.read_text(encoding="utf-8"))
+        perf = data.setdefault("performance", {})
+        perf["chunk_builder_threads"] = recommended
+        sodium_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return recommended
+    except (OSError, json.JSONDecodeError):
+        return 0
+
+
 def apply_graphics_preset(mc_dir: Path, preset_key: str) -> list[str]:
     """Apply one of the 4 graphics presets safely across existing config files."""
     preset = get_graphics_preset(preset_key)
     touched: list[str] = []
 
     options_path = mc_dir / "options.txt"
-    if update_options_txt(options_path, preset.options):
+    opts_to_write = dict(preset.options)
+    hz = detect_monitor_refresh_hz()
+    if hz > 0:
+        opts_to_write["maxFps"] = str(min(260, max(30, hz + 50)))
+    if update_options_txt(options_path, opts_to_write):
         touched.append("options.txt")
     _toggle_better_leaves_in_options(options_path, preset.better_leaves)
 
     if _update_sodium_options(mc_dir, preset.sodium_leaves):
+        apply_sodium_cpu_threads(mc_dir)
         touched.append("config/sodium-options.json")
     if _update_iris_properties(mc_dir, preset.shader_pack):
         touched.append("config/iris.properties")

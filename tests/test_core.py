@@ -291,7 +291,7 @@ class EchoesCoreTests(unittest.TestCase):
 
             opts = read_options_txt(mc_dir / "options.txt")
             self.assertEqual(opts["renderDistance"], "10")
-            self.assertEqual(opts["maxFps"], "260")
+            self.assertTrue(30 <= int(opts["maxFps"]) <= 260)
             self.assertEqual(opts["fov"], "0.5")
 
             sodium = json.loads((mc_dir / "config" / "sodium-options.json").read_text(encoding="utf-8"))
