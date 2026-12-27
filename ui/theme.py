@@ -161,6 +161,13 @@ QPushButton#primaryBtn:pressed {{
     background-color: {PALETTE["accent_pressed"]};
 }}
 
+QPushButton#primaryBtn:disabled {{
+    background-color: #141720;
+    color: #7d879c;
+    border: 1px solid #2b3244;
+    font-weight: 600;
+}}
+
 QPushButton#successBtn {{
     background-color: {PALETTE["success"]};
     color: #0b1410;

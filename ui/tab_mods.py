@@ -123,6 +123,8 @@ class ModsTab(QWidget):
         self._sections: list[tuple[_CollapsibleCategory, list[tuple[str, QFrame]]]] = []
         self._catalog_mods: dict[str, OptionalCatalogItem] = {}
         self._workers: list[TaskWorker] = []
+        self._active_preset_key: str = "balanced"
+        self._preset_widgets: dict[str, tuple[QFrame, QLabel, QPushButton]] = {}
 
         self._build_ui()
 
@@ -154,22 +156,19 @@ class ModsTab(QWidget):
             cl.setSpacing(6)
 
             lbl_t = QLabel(title)
-            lbl_t.setStyleSheet(
-                f"font-weight: 700; font-size: 13px; color: {PALETTE['accent'] if key == 'balanced' else PALETTE['text']};"
-            )
             lbl_d = QLabel(desc)
             lbl_d.setObjectName("mutedLabel")
             lbl_d.setWordWrap(True)
 
             btn = QPushButton("Применить")
-            if key == "balanced":
-                btn.setObjectName("primaryBtn")
             btn.clicked.connect(lambda _checked=False, k=key: self._apply_preset(k))
 
             cl.addWidget(lbl_t)
             cl.addWidget(lbl_d, 1)
             cl.addWidget(btn)
             preset_row.addWidget(card, 1)
+            self._preset_widgets[key] = (card, lbl_t, btn)
+        self._refresh_preset_highlight()
         root.addLayout(preset_row)
 
         # Search + Refresh toolbar
@@ -437,6 +436,20 @@ class ModsTab(QWidget):
         except Exception as exc:
             QMessageBox.warning(self, "Ошибка удаления", str(exc))
 
+    def _refresh_preset_highlight(self) -> None:
+        for key, (card, lbl_t, btn) in self._preset_widgets.items():
+            active = key == self._active_preset_key
+            lbl_t.setStyleSheet(
+                f"font-weight: 700; font-size: 13px; color: {PALETTE['accent'] if active else PALETTE['text']};"
+            )
+            card.setStyleSheet(
+                f"QFrame#presetCard {{ border: 1px solid {PALETTE['accent'] if active else PALETTE['border']}; }}"
+            )
+            btn.setObjectName("primaryBtn" if active else "")
+            btn.setText("✓ Выбран" if active else "Применить")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
     def _apply_preset(self, preset_key: str) -> None:
         if not self._instance_path or not self._instance_path.exists():
             QMessageBox.warning(self, "Инстанс не выбран", "Сначала выберите инстанс на вкладке «Главная».")
@@ -445,11 +458,20 @@ class ModsTab(QWidget):
             mc_dir = get_mc_dir(self._instance_path)
             stats = apply_mod_preset(mc_dir, preset_key)
             sync_hmi_mowzie_fix(mc_dir)
+            self._active_preset_key = preset_key
+            self._refresh_preset_highlight()
             title = MOD_PRESETS[preset_key][0]
             self.refresh()
+            extra = (
+                f"\n\nНе скачано опциональных модов: {stats['missing']}. "
+                f"Нажми «Загрузить каталог» → «Скачать» рядом с нужным модом."
+                if stats["missing"] > 0
+                else ""
+            )
             msg = (
                 f"Пресет «{title}» применён!\n"
                 f"Включено: {stats['enabled']}, выключено: {stats['disabled']}, изменено файлов: {stats['changed']}."
+                f"{extra}"
             )
             self.status_message.emit(msg.replace("\n", " "))
             QMessageBox.information(self, "Пресет применён", msg)

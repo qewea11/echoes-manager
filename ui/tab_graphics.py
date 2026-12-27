@@ -42,6 +42,8 @@ class GraphicsTab(QWidget):
         self._instance_path: Path | None = None
         self._preset_meta_labels: list[tuple[str, QLabel]] = []
         self._preset_desc_labels: list[tuple[str, QLabel]] = []
+        self._active_preset_key: str = "balanced"
+        self._preset_widgets: dict[str, tuple[QFrame, QLabel, QPushButton]] = {}
         self._build_ui()
 
     def _selected_shader_info(self) -> tuple[str, str]:
@@ -153,8 +155,6 @@ class GraphicsTab(QWidget):
             self._preset_meta_labels.append((preset.key, meta))
 
             btn = QPushButton("Применить пресет")
-            if preset.key == "balanced":
-                btn.setObjectName("primaryBtn")
             btn.clicked.connect(lambda _c=False, k=preset.key: self._apply_preset(k))
 
             cl.addWidget(lbl_t)
@@ -163,6 +163,8 @@ class GraphicsTab(QWidget):
             cl.addWidget(btn)
 
             grid.addWidget(card, idx // 2, idx % 2)
+            self._preset_widgets[preset.key] = (card, lbl_t, btn)
+        self._refresh_preset_highlight()
         root.addLayout(grid)
 
         # Shaders & Resource Packs Card
@@ -280,12 +282,28 @@ class GraphicsTab(QWidget):
             return None
         return get_mc_dir(self._instance_path)
 
+    def _refresh_preset_highlight(self) -> None:
+        for key, (card, lbl_t, btn) in self._preset_widgets.items():
+            active = key == self._active_preset_key
+            lbl_t.setStyleSheet(
+                f"font-weight: 700; font-size: 14px; color: {PALETTE['accent'] if active else PALETTE['text']};"
+            )
+            card.setStyleSheet(
+                f"QFrame#presetCard {{ border: 1px solid {PALETTE['accent'] if active else PALETTE['border']}; }}"
+            )
+            btn.setObjectName("primaryBtn" if active else "")
+            btn.setText("✓ Выбран" if active else "Применить пресет")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
     def _apply_preset(self, preset_key: str) -> None:
         mc_dir = self._require_mc_dir()
         if not mc_dir:
             return
         try:
             touched = apply_graphics_preset(mc_dir, preset_key)
+            self._active_preset_key = preset_key
+            self._refresh_preset_highlight()
             # Keep user's currently selected shader pack (e.g. Bliss) for non-"low" presets
             shader_val, short_name = self._selected_shader_info()
             if preset_key != "low" and shader_val:
