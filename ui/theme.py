@@ -168,6 +168,15 @@ QPushButton#primaryBtn:disabled {{
     font-weight: 600;
 }}
 
+QToolTip {{
+    background-color: {PALETTE["bg_card"]};
+    color: {PALETTE["text"]};
+    border: 1px solid {PALETTE["accent"]};
+    border-radius: 5px;
+    padding: 5px 8px;
+    font-size: 12px;
+}}
+
 QPushButton#successBtn {{
     background-color: {PALETTE["success"]};
     color: #0b1410;
