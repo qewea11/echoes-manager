@@ -302,38 +302,75 @@ def apply_manifest_update(
     total = len(plan.to_download)
     touched_instance_cfg = False
 
-    for idx, entry in enumerate(plan.to_download, start=1):
-        target = _resolve_local_path(instance_path, entry.path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(target.name + ".part")
-        if log_cb:
-            log_cb(f"[{idx}/{total}] {entry.source}: {entry.path}")
-        download_file(entry.url, tmp)
+    if total > 0:
+        import threading
+        from concurrent.futures import ThreadPoolExecutor, as_completed
 
-        # Verify SHA-1 integrity if provided
-        if entry.sha1:
-            actual = compute_sha1(tmp)
-            if actual != entry.sha1:
-                tmp.unlink(missing_ok=True)
-                raise RuntimeError(
-                    f"Ошибка контрольной суммы для {entry.path}: ожидалось {entry.sha1[:10]}, получено {actual[:10]}."
-                )
+        thread_local = threading.local()
+        lock = threading.Lock()
+        done_count = 0
 
-        # Remove opposite .disabled variant when replacing with updated version
-        alt_target = (
-            target.with_name(target.name[: -len(".disabled")])
-            if target.name.lower().endswith(".disabled")
-            else target.with_name(target.name + ".disabled")
-        )
-        if alt_target.exists():
-            alt_target.unlink(missing_ok=True)
+        def _get_session() -> requests.Session:
+            sess = getattr(thread_local, "session", None)
+            if sess is None:
+                sess = requests.Session()
+                sess.headers.update({"User-Agent": USER_AGENT})
+                thread_local.session = sess
+            return sess
 
-        shutil.move(str(tmp), str(target))
-        downloaded += 1
-        if target == instance_path / "instance.cfg":
-            touched_instance_cfg = True
-        if progress_cb:
-            progress_cb(idx, total)
+        def _download_one(entry: ManifestFile) -> tuple[ManifestFile, Path]:
+            target = _resolve_local_path(instance_path, entry.path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name(target.name + ".part")
+
+            last_err: Exception | None = None
+            for attempt in range(1, 4):
+                try:
+                    sess = _get_session()
+                    with sess.get(entry.url, stream=True, timeout=(15, 60)) as resp:
+                        resp.raise_for_status()
+                        with tmp.open("wb") as fh:
+                            for chunk in resp.iter_content(chunk_size=256 * 1024):
+                                if chunk:
+                                    fh.write(chunk)
+                    if entry.sha1:
+                        actual = compute_sha1(tmp)
+                        if actual != entry.sha1:
+                            tmp.unlink(missing_ok=True)
+                            raise RuntimeError(
+                                f"Ошибка SHA-1 для {entry.path}: ожидалось {entry.sha1[:10]}, получено {actual[:10]}."
+                            )
+                    last_err = None
+                    break
+                except Exception as exc:
+                    tmp.unlink(missing_ok=True)
+                    last_err = exc
+                    if attempt >= 3:
+                        raise RuntimeError(f"Не удалось скачать {entry.path}: {last_err}") from last_err
+
+            alt_target = (
+                target.with_name(target.name[: -len(".disabled")])
+                if target.name.lower().endswith(".disabled")
+                else target.with_name(target.name + ".disabled")
+            )
+            if alt_target.exists():
+                alt_target.unlink(missing_ok=True)
+            shutil.move(str(tmp), str(target))
+            return entry, target
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = [pool.submit(_download_one, entry) for entry in plan.to_download]
+            for fut in as_completed(futures):
+                entry, target = fut.result()
+                with lock:
+                    done_count += 1
+                    downloaded += 1
+                    if target == instance_path / "instance.cfg":
+                        touched_instance_cfg = True
+                    if log_cb and (done_count <= 20 or done_count % 25 == 0 or done_count == total or entry.size >= 5 * 1024 * 1024):
+                        log_cb(f"[{done_count}/{total}] {entry.source}: {entry.path}")
+                    if progress_cb:
+                        progress_cb(done_count, total)
 
     removed = 0
     for old_file in plan.to_remove:

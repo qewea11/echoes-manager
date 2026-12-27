@@ -69,6 +69,7 @@ class HomeTab(QWidget):
         self._instances: list[InstanceInfo] = []
         self._latest_release: ReleaseInfo | None = None
         self._latest_manifest: ManifestInfo | None = None
+        self._auto_install_after_check = False
         self._workers: list[TaskWorker] = []
 
         self._build_ui()
@@ -424,7 +425,7 @@ class HomeTab(QWidget):
         else:
             subprocess.Popen(["xdg-open", str(path)])
 
-    def _check_updates(self) -> None:
+    def _check_updates(self, *, auto_install: bool = False) -> None:
         self._save_repo_settings()
         repo = self.config.github_repo
         if not repo or repo.startswith("OWNER/"):
@@ -436,6 +437,7 @@ class HomeTab(QWidget):
             return
         self._latest_manifest = None
         self._latest_release = None
+        self._auto_install_after_check = auto_install
         self._log(f"Проверка обновлений в {repo}…")
 
         def _check_task():
@@ -472,12 +474,19 @@ class HomeTab(QWidget):
             else:
                 self.latest_ver_lbl.setText(f"Последняя версия: {manifest.version} (manifest)")
                 self._log(f"Найден manifest.json {manifest.version} ({len(manifest.files)} файлов).")
-            self._check_manager_self_update()
+            if self._auto_install_after_check:
+                self._auto_install_after_check = False
+                self._install_from_release()
+            else:
+                self._check_manager_self_update()
             return
 
         rel = payload  # type: ignore[assignment]
         assert isinstance(rel, ReleaseInfo)
         self._on_release_checked(rel)
+        if self._auto_install_after_check:
+            self._auto_install_after_check = False
+            self._install_from_release()
 
     def _on_release_checked(self, rel: ReleaseInfo) -> None:
         self._latest_release = rel
@@ -601,7 +610,7 @@ class HomeTab(QWidget):
             return
 
         if not self._latest_release:
-            self._check_updates()
+            self._check_updates(auto_install=True)
             return
         rel = self._latest_release
         self._save_repo_settings()
