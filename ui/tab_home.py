@@ -349,6 +349,15 @@ class HomeTab(QWidget):
                         break
             self.instance_combo.setCurrentIndex(pick)
             self._on_instance_selected(pick)
+        elif launcher is not None:
+            # Launcher is installed, just has 0 instances yet -> target a new default instance automatically!
+            default_path = launcher.instances_dir / DEFAULT_INSTANCE_NAME
+            self.instance_combo.blockSignals(True)
+            self.instance_combo.clear()
+            self.instance_combo.addItem(f"★ {DEFAULT_INSTANCE_NAME} (создастся при установке)", default_path)
+            self.instance_combo.setCurrentIndex(0)
+            self.instance_combo.blockSignals(False)
+            self._on_instance_selected(0)
         else:
             self._populate_manual_saved_instance()
 
@@ -545,7 +554,17 @@ class HomeTab(QWidget):
         path = self.current_instance_path()
         if path is not None:
             return path
-        QMessageBox.warning(self, "Инстанс не выбран", "Сначала выберите папку инстанса вверху вкладки.")
+        launcher_root = self.current_launcher_root()
+        if launcher_root is not None:
+            default_path = launcher_root / "instances" / DEFAULT_INSTANCE_NAME
+            self.instance_combo.blockSignals(True)
+            self.instance_combo.clear()
+            self.instance_combo.addItem(f"★ {DEFAULT_INSTANCE_NAME} (создастся при установке)", default_path)
+            self.instance_combo.setCurrentIndex(0)
+            self.instance_combo.blockSignals(False)
+            self._on_instance_selected(0)
+            return default_path
+        QMessageBox.warning(self, "Инстанс не выбран", "Сначала выберите папку лаунчера или инстанса вверху вкладки.")
         return None
 
     def _install_from_release(self) -> None:
