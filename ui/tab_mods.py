@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -126,6 +127,9 @@ class ModsTab(QWidget):
         self._workers: list[TaskWorker] = []
         self._active_preset_key: str = "balanced"
         self._preset_widgets: dict[str, tuple[QFrame, QLabel, QPushButton]] = {}
+        self._selected_patterns: set[str] = set()
+        self._last_clicked_pattern: str | None = None
+        self._ordered_cards: list[tuple[ModEntry, QFrame]] = []
 
         self._build_ui()
 
@@ -140,7 +144,8 @@ class ModsTab(QWidget):
         root.addWidget(presets_label)
 
         protect_note = QLabel(
-            "Сюжетные моды, квесты FTB Quests и генерация мира защищены и не отображаются здесь, чтобы ничего не сломать."
+            "Сюжетные моды, квесты FTB Quests и генерация мира защищены. "
+            "Совет: Ctrl/Shift + клик выделяет несколько модов, ПКМ — массово включить / выключить / скачать."
         )
         protect_note.setObjectName("mutedLabel")
         protect_note.setWordWrap(True)
@@ -215,6 +220,7 @@ class ModsTab(QWidget):
             if w is not None:
                 w.deleteLater()
         self._sections.clear()
+        self._ordered_cards.clear()
 
         if not self._instance_path or not self._instance_path.exists():
             self.summary_lbl.setText("Инстанс не выбран")
@@ -256,6 +262,7 @@ class ModsTab(QWidget):
             for entry in cat_entries:
                 card = self._create_mod_card(entry)
                 section.body_layout.addWidget(card)
+                self._ordered_cards.append((entry, card))
                 hay = (
                     f"{category} {entry.spec.title} {entry.spec.description} "
                     f"{entry.spec.pattern} {entry.display_filename}"
@@ -273,6 +280,7 @@ class ModsTab(QWidget):
         row = QHBoxLayout(card)
         row.setContentsMargins(12, 9, 12, 9)
         row.setSpacing(12)
+        card.mousePressEvent = lambda ev, e=entry: self._on_card_mouse_press(ev, e)  # type: ignore[method-assign]
 
         cb = QCheckBox()
         cb.setChecked(entry.enabled)
@@ -329,7 +337,132 @@ class ModsTab(QWidget):
             btn_rm.clicked.connect(lambda _c=False, e=entry: self._remove_mod(e))
             row.addWidget(btn_rm)
 
+        self._refresh_selection_styles()
         return card
+
+    def _on_card_mouse_press(self, event, entry: ModEntry) -> None:
+        pat = entry.spec.pattern.lower()
+        mods = event.modifiers()
+        if event.button() == Qt.RightButton:
+            if pat not in self._selected_patterns:
+                self._selected_patterns = {pat}
+                self._last_clicked_pattern = pat
+                self._refresh_selection_styles()
+            self._show_selection_menu(event.globalPosition().toPoint())
+            return
+
+        if event.button() == Qt.LeftButton:
+            visible_pats = [e.spec.pattern.lower() for e, c in self._ordered_cards if c.isVisible()]
+            if mods & Qt.ShiftModifier and self._last_clicked_pattern in visible_pats and pat in visible_pats:
+                i1 = visible_pats.index(self._last_clicked_pattern)
+                i2 = visible_pats.index(pat)
+                lo, hi = min(i1, i2), max(i1, i2)
+                if not (mods & Qt.ControlModifier):
+                    self._selected_patterns.clear()
+                for p in visible_pats[lo : hi + 1]:
+                    self._selected_patterns.add(p)
+            elif mods & Qt.ControlModifier:
+                if pat in self._selected_patterns:
+                    self._selected_patterns.remove(pat)
+                else:
+                    self._selected_patterns.add(pat)
+                self._last_clicked_pattern = pat
+            else:
+                self._selected_patterns = {pat}
+                self._last_clicked_pattern = pat
+            self._refresh_selection_styles()
+
+    def _refresh_selection_styles(self) -> None:
+        for entry, card in self._ordered_cards:
+            is_sel = entry.spec.pattern.lower() in self._selected_patterns
+            if is_sel:
+                card.setStyleSheet(
+                    f"QFrame#modCard {{ background-color: rgba(245, 176, 65, 0.10); "
+                    f"border: 1px solid {PALETTE['accent']}; border-left: 3px solid {PALETTE['accent']}; border-radius: 8px; }}"
+                )
+            else:
+                card.setStyleSheet("")
+
+    def _selected_entries(self) -> list[ModEntry]:
+        return [e for e, _ in self._ordered_cards if e.spec.pattern.lower() in self._selected_patterns]
+
+    def _show_selection_menu(self, global_pos) -> None:
+        selected = self._selected_entries()
+        if not selected:
+            return
+        menu = QMenu(self)
+        n = len(selected)
+        header = menu.addAction(f"Выбрано модов: {n}")
+        header.setEnabled(False)
+        menu.addSeparator()
+
+        to_enable = [e for e in selected if e.installed and not e.enabled]
+        to_disable = [e for e in selected if e.installed and e.enabled]
+        to_download = [e for e in selected if not e.installed]
+        to_remove = [
+            e for e in selected
+            if e.installed and self._instance_path and is_user_downloaded(self._instance_path, e.spec.pattern)
+        ]
+
+        act_en = menu.addAction(f"Включить выбранные ({len(to_enable)})")
+        act_en.setEnabled(bool(to_enable))
+        act_dis = menu.addAction(f"Выключить выбранные ({len(to_disable)})")
+        act_dis.setEnabled(bool(to_disable))
+        act_dl = menu.addAction(f"Скачать выбранные ({len(to_download)})")
+        act_dl.setEnabled(bool(to_download))
+        act_rm = menu.addAction(f"Удалить выбранные ({len(to_remove)})")
+        act_rm.setEnabled(bool(to_remove))
+        menu.addSeparator()
+        act_clr = menu.addAction("Снять выделение")
+
+        chosen = menu.exec(global_pos)
+        if chosen == act_en:
+            self._bulk_toggle(to_enable, True)
+        elif chosen == act_dis:
+            self._bulk_toggle(to_disable, False)
+        elif chosen == act_dl:
+            self._download_missing_for_preset(to_download, f"выбранные ({len(to_download)})")
+        elif chosen == act_rm:
+            self._bulk_remove(to_remove)
+        elif chosen == act_clr:
+            self._selected_patterns.clear()
+            self._refresh_selection_styles()
+
+    def _bulk_toggle(self, entries: list[ModEntry], enable: bool) -> None:
+        if not self._instance_path:
+            return
+        changed = 0
+        for e in entries:
+            if e.file_path:
+                set_mod_enabled(e.file_path, enable)
+                changed += 1
+        sync_hmi_mowzie_fix(get_mc_dir(self._instance_path))
+        self.refresh()
+        verb = "Включено" if enable else "Выключено"
+        self.status_message.emit(f"{verb} модов: {changed}.")
+
+    def _bulk_remove(self, entries: list[ModEntry]) -> None:
+        if not self._instance_path:
+            return
+        ans = QMessageBox.question(
+            self,
+            "Удалить выбранные моды?",
+            f"Удалить {len(entries)} мод(ов) и их неиспользуемые зависимости?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if ans != QMessageBox.Yes:
+            return
+        removed = 0
+        for e in entries:
+            try:
+                remove_optional_item(self._instance_path, e.spec.pattern, log_cb=self.status_message.emit)
+                removed += 1
+            except Exception:
+                pass
+        self._selected_patterns.clear()
+        self.refresh()
+        QMessageBox.information(self, "Удалено", f"Удалено модов: {removed}.")
 
     def _filter_cards(self, text: str) -> None:
         query = text.strip().lower()

@@ -177,6 +177,35 @@ QToolTip {{
     font-size: 12px;
 }}
 
+QMenu {{
+    background-color: {PALETTE["bg_card"]};
+    color: {PALETTE["text"]};
+    border: 1px solid {PALETTE["border_hover"]};
+    border-radius: 8px;
+    padding: 4px;
+}}
+
+QMenu::item {{
+    padding: 7px 16px;
+    border-radius: 5px;
+}}
+
+QMenu::item:selected {{
+    background-color: {PALETTE["accent"]};
+    color: #0f1117;
+    font-weight: 600;
+}}
+
+QMenu::item:disabled {{
+    color: #5c657a;
+}}
+
+QMenu::separator {{
+    height: 1px;
+    background-color: {PALETTE["border"]};
+    margin: 4px 8px;
+}}
+
 QPushButton#successBtn {{
     background-color: {PALETTE["success"]};
     color: #0b1410;

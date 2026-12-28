@@ -336,22 +336,27 @@ class HomeTab(QWidget):
 
         self.instance_combo.blockSignals(True)
         self.instance_combo.clear()
+        has_recommended = any(inst.is_recommended for inst in self._instances)
+        if launcher is not None and not has_recommended:
+            # Never auto-select an unrelated personal instance — offer our pack folder first!
+            default_path = launcher.instances_dir / DEFAULT_INSTANCE_NAME
+            self.instance_combo.addItem(f"★ {DEFAULT_INSTANCE_NAME} (создастся при установке)", default_path)
         for inst in self._instances:
             star = "★ " if inst.is_recommended else ""
             self.instance_combo.addItem(f"{star}{inst.name}", inst.path)
         self.instance_combo.blockSignals(False)
 
-        if self._instances:
+        if self.instance_combo.count() > 0:
             pick = 0
-            if self.config.instance_path:
-                for i, inst in enumerate(self._instances):
-                    if str(inst.path) == self.config.instance_path:
+            if self.config.instance_path and has_recommended:
+                for i in range(self.instance_combo.count()):
+                    d = self.instance_combo.itemData(i)
+                    if isinstance(d, Path) and str(d) == self.config.instance_path:
                         pick = i
                         break
             self.instance_combo.setCurrentIndex(pick)
             self._on_instance_selected(pick)
         elif launcher is not None:
-            # Launcher is installed, just has 0 instances yet -> target a new default instance automatically!
             default_path = launcher.instances_dir / DEFAULT_INSTANCE_NAME
             self.instance_combo.blockSignals(True)
             self.instance_combo.clear()
