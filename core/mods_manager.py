@@ -261,6 +261,18 @@ def sync_hmi_mowzie_fix(mc_dir: Path) -> tuple[bool, str | None]:
     return True, f"Фикс «HMI + Mowzie's Mobs Fix» {state} ({new_path.name})."
 
 
+def detect_matching_mod_preset(entries: list[ModEntry]) -> str | None:
+    """Return the preset key whose enabled/disabled pattern matches all installed mods, or None (Custom)."""
+    installed = [e for e in entries if e.installed]
+    if not installed:
+        return None
+    for preset_key, (_title, _desc, disabled_patterns) in MOD_PRESETS.items():
+        disabled_low = {p.lower() for p in disabled_patterns}
+        if all(e.enabled == (e.spec.pattern.lower() not in disabled_low) for e in installed):
+            return preset_key
+    return None
+
+
 def apply_mod_preset(mc_dir: Path, preset_key: str) -> dict[str, int]:
     """Apply one of the 3 mod presets to all installed optional mods."""
     if preset_key not in MOD_PRESETS:

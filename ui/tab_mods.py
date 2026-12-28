@@ -30,6 +30,7 @@ from core.mods_manager import (
     MOD_PRESETS,
     ModEntry,
     apply_mod_preset,
+    detect_matching_mod_preset,
     scan_optional_mods,
     set_mod_enabled,
     sync_hmi_mowzie_fix,
@@ -126,7 +127,7 @@ class ModsTab(QWidget):
         self._sections: list[tuple[_CollapsibleCategory, list[tuple[str, QFrame]]]] = []
         self._catalog_mods: dict[str, OptionalCatalogItem] = {}
         self._workers: list[TaskWorker] = []
-        self._active_preset_key: str = "balanced"
+        self._active_preset_key: str | None = "balanced"
         self._preset_widgets: dict[str, tuple[QFrame, QLabel, QPushButton]] = {}
         self._selected_patterns: set[str] = set()
         self._last_clicked_pattern: str | None = None
@@ -141,9 +142,18 @@ class ModsTab(QWidget):
         root.setSpacing(10)
 
         # Top preset cards
+        presets_hdr = QHBoxLayout()
         presets_label = QLabel("Быстрые пресеты опциональных модов")
         presets_label.setObjectName("sectionTitle")
-        root.addWidget(presets_label)
+        presets_hdr.addWidget(presets_label)
+        presets_hdr.addStretch(1)
+        self.active_preset_badge = QLabel("Текущий: —")
+        self.active_preset_badge.setStyleSheet(
+            f"color: {PALETTE['accent']}; border: 1px solid {PALETTE['border']}; "
+            f"border-radius: 10px; padding: 3px 10px; font-size: 11px; font-weight: 700;"
+        )
+        presets_hdr.addWidget(self.active_preset_badge)
+        root.addLayout(presets_hdr)
 
         protect_note = QLabel(
             "Сюжетные моды, квесты FTB Quests и генерация мира защищены. "
@@ -284,6 +294,7 @@ class ModsTab(QWidget):
             self._sections.append((section, cards_info))
 
         self.list_layout.addStretch(1)
+        self._sync_active_preset_from_entries()
         self._filter_cards(self.search_edit.text())
 
     def _create_mod_card(self, entry: ModEntry) -> QFrame:
@@ -511,6 +522,7 @@ class ModsTab(QWidget):
             self.summary_lbl.setText(
                 f"Найдено: {installed_count}/{len(self._entries)} · Включено: {enabled_count}"
             )
+            self._sync_active_preset_from_entries()
         except Exception as exc:
             QMessageBox.warning(self, "Ошибка переключения мода", str(exc))
             self.refresh()
@@ -590,6 +602,13 @@ class ModsTab(QWidget):
         except Exception as exc:
             QMessageBox.warning(self, "Ошибка удаления", str(exc))
 
+    def _sync_active_preset_from_entries(self) -> None:
+        if not self._entries:
+            self._active_preset_key = None
+        else:
+            self._active_preset_key = detect_matching_mod_preset(self._entries)
+        self._refresh_preset_highlight()
+
     def _refresh_preset_highlight(self) -> None:
         for key, (card, lbl_t, btn) in self._preset_widgets.items():
             active = key == self._active_preset_key
@@ -603,6 +622,21 @@ class ModsTab(QWidget):
             btn.setText("✓ Выбран" if active else "Применить")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+        if hasattr(self, "active_preset_badge"):
+            if self._active_preset_key and self._active_preset_key in MOD_PRESETS:
+                label = MOD_PRESETS[self._active_preset_key][0]
+                color = PALETTE["accent"]
+            elif self._entries:
+                label = "Пользовательский пресет"
+                color = "#67b7ff"
+            else:
+                label = "—"
+                color = "#6b768e"
+            self.active_preset_badge.setText(f"Текущий: {label}")
+            self.active_preset_badge.setStyleSheet(
+                f"color: {color}; border: 1px solid {color}; "
+                f"border-radius: 10px; padding: 3px 10px; font-size: 11px; font-weight: 700;"
+            )
 
     def _apply_preset(self, preset_key: str) -> None:
         if not self._instance_path or not self._instance_path.exists():

@@ -757,6 +757,32 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertEqual(found[0][0], "Freesm Launcher")
             self.assertEqual(found[0][1], nested)
 
+    def test_detect_matching_mod_preset(self) -> None:
+        from core.mods_manager import detect_matching_mod_preset
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mc_dir = Path(tmp) / ".minecraft"
+            (mc_dir / "mods" / "Custom").mkdir(parents=True)
+            for spec in OPTIONAL_MODS:
+                (mc_dir / "mods" / "Custom" / f"{spec.pattern}-1.0.0.jar").write_bytes(b"j")
+
+            apply_mod_preset(mc_dir, "balanced")
+            self.assertEqual(detect_matching_mod_preset(scan_optional_mods(mc_dir)), "balanced")
+
+            # Toggle one mod off -> Custom preset (None)
+            entries = scan_optional_mods(mc_dir)
+            shades = next(e for e in entries if e.spec.pattern == "shadesbro")
+            assert shades.file_path is not None
+            set_mod_enabled(shades.file_path, False)
+            self.assertIsNone(detect_matching_mod_preset(scan_optional_mods(mc_dir)))
+
+            # Toggle it back on -> automatically returns to "balanced"
+            entries2 = scan_optional_mods(mc_dir)
+            shades2 = next(e for e in entries2 if e.spec.pattern == "shadesbro")
+            assert shades2.file_path is not None
+            set_mod_enabled(shades2.file_path, True)
+            self.assertEqual(detect_matching_mod_preset(scan_optional_mods(mc_dir)), "balanced")
+
 
 if __name__ == "__main__":
     unittest.main()
