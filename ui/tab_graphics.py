@@ -255,9 +255,6 @@ class GraphicsTab(QWidget):
         self.btn_load_gfx_cat = QPushButton("Загрузить каталог")
         self.btn_load_gfx_cat.clicked.connect(self._load_gfx_catalog)
         opt_hdr.addWidget(self.btn_load_gfx_cat)
-        btn_la = QPushButton("Legendary Atmosphere (CurseForge)")
-        btn_la.clicked.connect(lambda: __import__("webbrowser").open(LEGENDARY_ATMOSPHERE_URL))
-        opt_hdr.addWidget(btn_la)
         ol.addLayout(opt_hdr)
 
         self.opt_gfx_box = QVBoxLayout()
@@ -537,8 +534,23 @@ class GraphicsTab(QWidget):
                 cl.addStretch(1)
                 return cl
 
+            sh_col = _build_col("Шейдеры", sh_items)
+            # Add Legendary Atmosphere (CurseForge-only shader) cleanly inside the Shaders column
+            la_row = QFrame()
+            la_row.setObjectName("modCard")
+            la_rl = QHBoxLayout(la_row)
+            la_rl.setContentsMargins(10, 6, 10, 6)
+            la_rl.setSpacing(8)
+            la_lbl = QLabel("<b>Legendary Atmosphere</b> <span style='color:#6b768e;'>(CurseForge)</span>")
+            la_lbl.setWordWrap(True)
+            la_rl.addWidget(la_lbl, 1)
+            la_btn = QPushButton("Открыть")
+            la_btn.clicked.connect(lambda: __import__("webbrowser").open(LEGENDARY_ATMOSPHERE_URL))
+            la_rl.addWidget(la_btn)
+            sh_col.insertWidget(sh_col.count() - 1, la_row)
+
             cols.addLayout(_build_col("Ресурспаки", rp_items), 1)
-            cols.addLayout(_build_col("Шейдеры", sh_items), 1)
+            cols.addLayout(sh_col, 1)
             self.opt_gfx_box.addLayout(cols)
 
         def _err(err: str):
