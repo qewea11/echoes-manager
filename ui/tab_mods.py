@@ -307,12 +307,13 @@ class ModsTab(QWidget):
         if not entry.installed:
             cat_item = self._catalog_mods.get(pat_low)
             btn_dl = QPushButton("Скачать")
-            btn_dl.setObjectName("primaryBtn")
             btn_dl.setMinimumWidth(86)
-            btn_dl.setEnabled(cat_item is not None)
             if cat_item is None:
+                btn_dl.setEnabled(False)
                 btn_dl.setToolTip("Нажмите «Загрузить каталог», чтобы получить ссылки на докачку.")
             else:
+                btn_dl.setObjectName("primaryBtn")
+                btn_dl.setEnabled(True)
                 btn_dl.clicked.connect(lambda _c=False, it=cat_item: self._download_mod(it))
             row.addWidget(btn_dl)
         elif self._instance_path and is_user_downloaded(self._instance_path, entry.spec.pattern):
@@ -506,7 +507,7 @@ class ModsTab(QWidget):
             return
         inst = self._instance_path
 
-        def _task(log_cb=None):
+        def _task(log_cb=None, progress_cb=None):
             if not self._catalog_mods:
                 if log_cb:
                     log_cb("Загружаю каталог из manifest.json…")
@@ -524,7 +525,7 @@ class ModsTab(QWidget):
                 if cat_item is None:
                     skipped.append(e.spec.title)
                     continue
-                res = download_optional_item(inst, cat_item, log_cb=log_cb)
+                res = download_optional_item(inst, cat_item, log_cb=log_cb, progress_cb=progress_cb)
                 downloaded += res["files"]
                 deps_total += res["deps"]
             sync_hmi_mowzie_fix(get_mc_dir(inst))

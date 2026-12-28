@@ -122,6 +122,7 @@ def download_optional_item(
     item: OptionalCatalogItem,
     *,
     log_cb: Callable[[str], None] | None = None,
+    progress_cb: Callable[[int, int], None] | None = None,
 ) -> dict[str, int]:
     """Download an optional mod/RP/shader (+ any missing dependencies) as enabled."""
     tracked = load_user_optionals(instance_path)
