@@ -135,6 +135,101 @@ def _looks_like_launcher_root(path: Path) -> bool:
     return False
 
 
+def _scan_windows_drives_for_launchers(
+    drives: list[Path],
+    *,
+    max_depth: int = 3,
+    time_budget_sec: float = 2.5,
+) -> list[tuple[str, Path, bool]]:
+    """Fast, time-bounded scan across Windows drives for nested portable Freesm/Prism folders."""
+    import time
+
+    deadline = time.monotonic() + time_budget_sec
+    skip_dirs = {
+        "windows",
+        "programdata",
+        "$recycle.bin",
+        "system volume information",
+        "recovery",
+        "perflogs",
+        "msocache",
+        "config.msi",
+        "intel",
+        "amd",
+        "nvidia",
+        "steamlibrary",
+        "node_modules",
+        ".git",
+        "__pycache__",
+        "temp",
+        "cache",
+        "winsxs",
+        "system32",
+        "syswow64",
+    }
+
+    found: list[tuple[str, Path, bool]] = []
+    seen: set[Path] = set()
+
+    def _walk(directory: Path, depth: int) -> None:
+        if depth > max_depth or time.monotonic() > deadline:
+            return
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            return
+        for ent in entries:
+            if time.monotonic() > deadline:
+                return
+            try:
+                if not ent.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            name_low = ent.name.lower()
+            if name_low in skip_dirs or name_low.startswith("."):
+                continue
+            p = Path(ent.path)
+            if "freesmlauncher" in name_low or "freesm launcher" in name_low:
+                if (p / "instances").is_dir() or (p / "freesmlauncher.exe").is_file() or (p / "FreesmLauncher.exe").is_file():
+                    if p not in seen:
+                        seen.add(p)
+                        found.append(("Freesm Launcher", p, False))
+                    continue
+            if "prismlauncher" in name_low or "prism launcher" in name_low:
+                if (p / "instances").is_dir() or (p / "prismlauncher.exe").is_file() or (p / "PrismLauncher.exe").is_file():
+                    if p not in seen:
+                        seen.add(p)
+                        found.append(("Prism Launcher", p, False))
+                    continue
+            # Also catch renamed folders that directly contain FreesmLauncher.exe / PrismLauncher.exe + instances/
+            if depth <= 2:
+                try:
+                    if (p / "instances").is_dir() and (
+                        (p / "FreesmLauncher.exe").is_file() or (p / "freesmlauncher.exe").is_file()
+                    ):
+                        if p not in seen:
+                            seen.add(p)
+                            found.append(("Freesm Launcher", p, False))
+                        continue
+                    if (p / "instances").is_dir() and (
+                        (p / "PrismLauncher.exe").is_file() or (p / "prismlauncher.exe").is_file()
+                    ):
+                        if p not in seen:
+                            seen.add(p)
+                            found.append(("Prism Launcher", p, False))
+                        continue
+                except OSError:
+                    pass
+            _walk(p, depth + 1)
+
+    for drv in drives:
+        if time.monotonic() > deadline:
+            break
+        _walk(drv, 0)
+    return found
+
+
 def _candidate_launcher_dirs() -> list[tuple[str, Path, bool]]:
     home = Path.home()
     candidates: list[tuple[str, Path, bool]] = []
@@ -149,20 +244,13 @@ def _candidate_launcher_dirs() -> list[tuple[str, Path, bool]]:
                 ("Prism Launcher", local_appdata / "PrismLauncher", False),
             ]
         )
-        # Also probe portable installs across all drives (D:\FreesmLauncher, D:\Games\FreesmLauncher, etc.)
+        # Check next to the running executable first (very common portable layout)
         folder_names = (
             ("Freesm Launcher", "FreesmLauncher"),
             ("Freesm Launcher", "Freesm Launcher"),
             ("Prism Launcher", "PrismLauncher"),
             ("Prism Launcher", "Prism Launcher"),
         )
-        common_parents = ("", "Games", "Launchers", "Minecraft", "Programs", "Program Files", "Apps")
-        for drive in _windows_drive_roots():
-            for parent in common_parents:
-                base = drive / parent if parent else drive
-                for label, fname in folder_names:
-                    candidates.append((label, base / fname, False))
-        # Also check next to the running executable
         try:
             exe_dir = Path(sys.executable).resolve().parent
             for label, fname in folder_names:
@@ -170,6 +258,16 @@ def _candidate_launcher_dirs() -> list[tuple[str, Path, bool]]:
                 candidates.append((label, exe_dir.parent / fname, False))
         except OSError:
             pass
+        # Probe common parents on all drives (depth 0-1)
+        drives = _windows_drive_roots()
+        common_parents = ("", "Games", "Launchers", "Minecraft", "Programs", "Program Files", "Apps")
+        for drive in drives:
+            for parent in common_parents:
+                base = drive / parent if parent else drive
+                for label, fname in folder_names:
+                    candidates.append((label, base / fname, False))
+        # Fast bounded scan (depth <= 3) catches nested custom folders like D:\Antigraviti papka\Minetcraft\FreesmLauncher
+        candidates.extend(_scan_windows_drives_for_launchers(drives, max_depth=3, time_budget_sec=2.5))
     else:
         candidates.extend(
             [

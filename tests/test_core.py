@@ -746,6 +746,17 @@ class EchoesCoreTests(unittest.TestCase):
             self.assertEqual([f.path for f in plan.to_download], [".minecraft/mods/Utility/jei-1.21.1-neoforge-19.22.0.jar"])
             self.assertEqual([p.name for p in plan.to_remove], ["jei-1.21.1-neoforge-19.21.0.jar"])
 
+    def test_scan_windows_drives_finds_nested_launcher(self) -> None:
+        from core.launcher import _scan_windows_drives_for_launchers
+
+        with tempfile.TemporaryDirectory() as tmp:
+            nested = Path(tmp) / "Antigraviti papka" / "Minetcraft" / "FreesmLauncher"
+            (nested / "instances" / "Echoes").mkdir(parents=True)
+            found = _scan_windows_drives_for_launchers([Path(tmp)], max_depth=3, time_budget_sec=2.0)
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0][0], "Freesm Launcher")
+            self.assertEqual(found[0][1], nested)
+
 
 if __name__ == "__main__":
     unittest.main()
