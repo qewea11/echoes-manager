@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -130,6 +131,7 @@ class ModsTab(QWidget):
         self._selected_patterns: set[str] = set()
         self._last_clicked_pattern: str | None = None
         self._ordered_cards: list[tuple[ModEntry, QFrame]] = []
+        self._catalog_auto_requested = False
 
         self._build_ui()
 
@@ -198,6 +200,13 @@ class ModsTab(QWidget):
         toolbar.addWidget(btn_refresh)
         root.addLayout(toolbar)
 
+        self.bulk_progress = QProgressBar()
+        self.bulk_progress.setRange(0, 100)
+        self.bulk_progress.setValue(0)
+        self.bulk_progress.setVisible(False)
+        self.bulk_progress.setMaximumHeight(16)
+        root.addWidget(self.bulk_progress)
+
         # Scrollable categorized list of optional mod cards
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -212,6 +221,9 @@ class ModsTab(QWidget):
     def set_instance(self, instance_path: Path | None) -> None:
         self._instance_path = instance_path
         self.refresh()
+        if instance_path is not None and not self._catalog_auto_requested and not self._catalog_mods:
+            self._catalog_auto_requested = True
+            self._load_catalog_from_manifest(silent=True)
 
     def refresh(self) -> None:
         while self.list_layout.count():
@@ -503,7 +515,7 @@ class ModsTab(QWidget):
             QMessageBox.warning(self, "Ошибка переключения мода", str(exc))
             self.refresh()
 
-    def _load_catalog_from_manifest(self) -> None:
+    def _load_catalog_from_manifest(self, *, silent: bool = False) -> None:
         worker = TaskWorker(fetch_manifest, DEFAULT_GITHUB_REPO)
         self._workers.append(worker)
 
@@ -511,7 +523,8 @@ class ModsTab(QWidget):
             if worker in self._workers:
                 self._workers.remove(worker)
             if manifest is None:
-                QMessageBox.information(self, "Каталог", "manifest.json пока не найден в репозитории.")
+                if not silent:
+                    QMessageBox.information(self, "Каталог", "manifest.json пока не найден в репозитории.")
                 return
             items = parse_optional_catalog({"optional_catalog": manifest.optional_catalog})
             self._catalog_mods = {it.key.lower(): it for it in items if it.kind == "mod"}
@@ -521,7 +534,8 @@ class ModsTab(QWidget):
         def _err(err: str):
             if worker in self._workers:
                 self._workers.remove(worker)
-            QMessageBox.warning(self, "Каталог", f"Не удалось загрузить manifest.json: {err}")
+            if not silent:
+                QMessageBox.warning(self, "Каталог", f"Не удалось загрузить manifest.json: {err}")
 
         worker.done_signal.connect(_done)
         worker.error_signal.connect(_err)
@@ -659,27 +673,40 @@ class ModsTab(QWidget):
             downloaded = 0
             deps_total = 0
             skipped: list[str] = []
-            for e in missing_entries:
+            total_items = max(1, len(missing_entries))
+            for idx, e in enumerate(missing_entries, start=1):
+                if progress_cb:
+                    progress_cb(idx - 1, total_items)
+                if log_cb:
+                    log_cb(f"[{idx}/{total_items}] Скачиваю {e.spec.title}…")
                 cat_item = self._catalog_mods.get(e.spec.pattern.lower())
                 if cat_item is None:
                     skipped.append(e.spec.title)
                     continue
-                res = download_optional_item(inst, cat_item, log_cb=log_cb, progress_cb=progress_cb)
+                res = download_optional_item(inst, cat_item, log_cb=log_cb)
                 downloaded += res["files"]
                 deps_total += res["deps"]
+                if progress_cb:
+                    progress_cb(idx, total_items)
             sync_hmi_mowzie_fix(get_mc_dir(inst))
             return downloaded, deps_total, skipped
 
         worker = TaskWorker(_task, pass_callbacks=True)
         self._workers.append(worker)
+        self.bulk_progress.setRange(0, max(1, len(missing_entries)))
+        self.bulk_progress.setValue(0)
+        self.bulk_progress.setFormat("%v / %m (%p%)")
+        self.bulk_progress.setVisible(True)
+        worker.progress_signal.connect(lambda c, t: (self.bulk_progress.setMaximum(max(1, t)), self.bulk_progress.setValue(c)))
         worker.log_signal.connect(self.status_message.emit)
 
         def _done(result):
             if worker in self._workers:
                 self._workers.remove(worker)
+            self.bulk_progress.setVisible(False)
             downloaded, deps_total, skipped = result
             self.refresh()
-            summary = f"Для пресета «{preset_title}» скачано модов: {downloaded}, зависимостей: {deps_total}."
+            summary = f"Для «{preset_title}» скачано модов: {downloaded}, зависимостей: {deps_total}."
             if skipped:
                 summary += f"\nНе найдены в каталоге ({len(skipped)}): " + ", ".join(skipped[:8])
             self.status_message.emit(summary.replace("\n", " "))
@@ -688,6 +715,7 @@ class ModsTab(QWidget):
         def _err(err: str):
             if worker in self._workers:
                 self._workers.remove(worker)
+            self.bulk_progress.setVisible(False)
             QMessageBox.warning(self, "Ошибка докачки", err)
 
         worker.done_signal.connect(_done)

@@ -42,6 +42,7 @@ class ManifestInfo:
     managed_roots: list[str]
     files: list[ManifestFile]
     optional_catalog: list[dict] = field(default_factory=list)
+    notes: str = ""
 
 
 @dataclass
@@ -99,7 +100,26 @@ def fetch_manifest(repo: str, branch: str = "main") -> ManifestInfo | None:
         managed_roots=[str(r).replace("\\", "/").rstrip("/") for r in data.get("managed_roots", [])],
         files=files,
         optional_catalog=list(data.get("optional_catalog", [])) if isinstance(data.get("optional_catalog"), list) else [],
+        notes=str(data.get("notes", "")).strip(),
     )
+
+
+def cleanup_stale_part_files(instance_path: Path) -> int:
+    """Remove leftover interrupted-download *.part files inside the instance."""
+    mc_dir = get_mc_dir(instance_path)
+    removed = 0
+    for sub in ("mods", "resourcepacks", "shaderpacks", "config"):
+        base = mc_dir / sub
+        if not base.is_dir():
+            continue
+        for p in base.rglob("*.part"):
+            if p.is_file():
+                try:
+                    p.unlink(missing_ok=True)
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
 
 
 def _strip_disabled_suffix(rel_posix: str) -> str:
@@ -292,6 +312,9 @@ def apply_manifest_update(
     instance_path.mkdir(parents=True, exist_ok=True)
     mc_dir = get_mc_dir(instance_path)
     mc_dir.mkdir(parents=True, exist_ok=True)
+    cleaned_parts = cleanup_stale_part_files(instance_path)
+    if log_cb and cleaned_parts > 0:
+        log_cb(f"Очищено недокачанных временных файлов (.part): {cleaned_parts}.")
 
     existing_cfg_path = instance_path / "instance.cfg"
     is_first_install = not existing_cfg_path.exists()

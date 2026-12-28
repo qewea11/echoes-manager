@@ -275,6 +275,9 @@ class GraphicsTab(QWidget):
 
     def set_instance(self, instance_path: Path | None) -> None:
         self._instance_path = instance_path
+        if instance_path is not None and not getattr(self, "_gfx_cat_auto_loaded", False):
+            self._gfx_cat_auto_loaded = True
+            self._load_gfx_catalog(silent=True)
 
     def _require_mc_dir(self) -> Path | None:
         if not self._instance_path or not self._instance_path.exists():
@@ -369,7 +372,7 @@ class GraphicsTab(QWidget):
             f"Успешно записано {count} проверенных привязок клавиш в options.txt!",
         )
 
-    def _load_gfx_catalog(self) -> None:
+    def _load_gfx_catalog(self, *, silent: bool = False) -> None:
         from core.config import DEFAULT_GITHUB_REPO
         from core.manifest_updater import fetch_manifest
         from core.optional_installer import (
@@ -455,7 +458,8 @@ class GraphicsTab(QWidget):
         def _err(err: str):
             if worker in self._workers:
                 self._workers.remove(worker)
-            QMessageBox.warning(self, "Каталог", err)
+            if not silent:
+                QMessageBox.warning(self, "Каталог", err)
 
         worker.done_signal.connect(_done)
         worker.error_signal.connect(_err)

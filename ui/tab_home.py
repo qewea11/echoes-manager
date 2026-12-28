@@ -170,6 +170,11 @@ class HomeTab(QWidget):
         self.btn_install_release.clicked.connect(self._install_from_release)
         row_actions.addWidget(self.btn_install_release)
 
+        self.btn_launch_game = QPushButton("▶ Запустить сборку")
+        self.btn_launch_game.setObjectName("successBtn")
+        self.btn_launch_game.clicked.connect(self._launch_pack)
+        row_actions.addWidget(self.btn_launch_game)
+
         self.btn_install_zip = QPushButton("Установить из .zip…")
         self.btn_install_zip.clicked.connect(self._install_from_local_zip)
         row_actions.addWidget(self.btn_install_zip)
@@ -373,6 +378,13 @@ class HomeTab(QWidget):
             self.config.instance_path = str(path)
             self.config.save()
             self.instance_path_label.setText(f"Путь: {path}")
+            if path.exists():
+                try:
+                    from core.manifest_updater import cleanup_stale_part_files
+
+                    cleanup_stale_part_files(path)
+                except Exception:
+                    pass
             self.instance_changed.emit(path)
         else:
             self.instance_path_label.setText("Инстанс не выбран")
@@ -419,6 +431,45 @@ class HomeTab(QWidget):
         self.instance_combo.blockSignals(False)
         self._on_instance_selected(0)
         self._log(f"Выбран инстанс вручную: {target_inst}")
+
+    def _launch_pack(self) -> None:
+        inst = self.current_instance_path()
+        launcher_root = self.current_launcher_root()
+        if not launcher_root:
+            QMessageBox.information(self, "Лаунчер не найден", "Сначала выберите папку лаунчера.")
+            return
+        exe_candidates = (
+            [launcher_root / "FreesmLauncher.exe", launcher_root / "PrismLauncher.exe", launcher_root / "freesmlauncher.exe", launcher_root / "prismlauncher.exe"]
+            if sys.platform == "win32"
+            else [
+                Path.home() / "q" / "cheto" / "FreesmLauncher-Linux-x86_64.AppImage",
+                launcher_root / "FreesmLauncher",
+                launcher_root / "PrismLauncher",
+            ]
+        )
+        exe = next((p for p in exe_candidates if p.is_file()), None)
+        if exe is None:
+            import shutil as _shutil
+
+            which_cmd = _shutil.which("freesmlauncher") or _shutil.which("prismlauncher")
+            if which_cmd:
+                exe = Path(which_cmd)
+        if exe is None:
+            if sys.platform == "win32":
+                os.startfile(str(launcher_root))  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(launcher_root)])
+            QMessageBox.information(
+                self,
+                "Запуск лаунчера",
+                f"Исполняемый файл лаунчера не найден рядом с {launcher_root} — папка открыта вручную.",
+            )
+            return
+        cmd = [str(exe)]
+        if inst is not None and inst.exists():
+            cmd.extend(["--launch", inst.name])
+        subprocess.Popen(cmd, start_new_session=sys.platform != "win32")
+        self._log(f"Запуск: {' '.join(cmd)}")
 
     def _open_instance_dir(self) -> None:
         path = self.current_instance_path()
@@ -479,6 +530,10 @@ class HomeTab(QWidget):
             else:
                 self.latest_ver_lbl.setText(f"Последняя версия: {manifest.version} (manifest)")
                 self._log(f"Найден manifest.json {manifest.version} ({len(manifest.files)} файлов).")
+            if manifest.notes:
+                self._log("--- Что нового ---")
+                self._log(manifest.notes)
+                self._log("------------------")
             if self._auto_install_after_check:
                 self._auto_install_after_check = False
                 self._install_from_release()
