@@ -373,6 +373,7 @@ class GraphicsTab(QWidget):
         )
 
     def _load_gfx_catalog(self, *, silent: bool = False) -> None:
+        from PySide6.QtWidgets import QCheckBox, QProgressBar
         from core.config import DEFAULT_GITHUB_REPO
         from core.manifest_updater import fetch_manifest
         from core.optional_installer import (
@@ -388,14 +389,19 @@ class GraphicsTab(QWidget):
         worker = TaskWorker(fetch_manifest, DEFAULT_GITHUB_REPO)
         self._workers.append(worker)
 
-        def _done(manifest):
-            if worker in self._workers:
-                self._workers.remove(worker)
-            while self.opt_gfx_box.count():
-                item = self.opt_gfx_box.takeAt(0)
+        def _clear_layout(layout) -> None:
+            while layout.count():
+                item = layout.takeAt(0)
                 w = item.widget()
                 if w:
                     w.deleteLater()
+                elif item.layout():
+                    _clear_layout(item.layout())
+
+        def _done(manifest):
+            if worker in self._workers:
+                self._workers.remove(worker)
+            _clear_layout(self.opt_gfx_box)
             if manifest is None:
                 lbl = QLabel("manifest.json пока не найден в репозитории.")
                 lbl.setObjectName("mutedLabel")
@@ -410,50 +416,130 @@ class GraphicsTab(QWidget):
                 lbl.setObjectName("mutedLabel")
                 self.opt_gfx_box.addWidget(lbl)
                 return
+
             mc_dir = get_mc_dir(self._instance_path) if self._instance_path else None
-            for it in items:
-                row_w = QFrame()
-                row_w.setObjectName("modCard")
-                rl = QHBoxLayout(row_w)
-                rl.setContentsMargins(10, 6, 10, 6)
-                kind_lbl = "Шейдер" if it.kind == "shaderpack" else "Ресурспак"
-                mb = it.file.size / (1024 * 1024)
-                lbl = QLabel(f"<b>{it.title}</b> <span style='color:#6b768e;'>({kind_lbl} · {mb:.1f} МБ)</span>")
-                rl.addWidget(lbl, 1)
+            rp_items = [it for it in items if it.kind == "resourcepack"]
+            sh_items = [it for it in items if it.kind == "shaderpack"]
+            selected_cbs: list[tuple[QCheckBox, object]] = []
 
-                installed = False
-                if mc_dir:
-                    sub = "shaderpacks" if it.kind == "shaderpack" else "resourcepacks"
-                    installed = (mc_dir / sub / Path(it.file.path).name).is_file()
+            bulk_row = QHBoxLayout()
+            bulk_btn = QPushButton("Скачать выбранные (0)")
+            bulk_btn.setObjectName("primaryBtn")
+            bulk_btn.setEnabled(False)
+            bulk_prog = QProgressBar()
+            bulk_prog.setMaximumHeight(16)
+            bulk_prog.setVisible(False)
+            bulk_row.addWidget(bulk_btn)
+            bulk_row.addWidget(bulk_prog, 1)
+            self.opt_gfx_box.addLayout(bulk_row)
 
-                if not installed:
-                    btn = QPushButton("Скачать")
-                    btn.setObjectName("primaryBtn")
-                    def _dl(_c=False, item_obj=it):
-                        if not self._instance_path:
-                            return
-                        w2 = TaskWorker(download_optional_item, self._instance_path, item_obj, pass_callbacks=True)
-                        self._workers.append(w2)
-                        w2.done_signal.connect(lambda _s: (self._workers.remove(w2) if w2 in self._workers else None, self._load_gfx_catalog()))
-                        w2.error_signal.connect(lambda e: (self._workers.remove(w2) if w2 in self._workers else None, QMessageBox.warning(self, "Ошибка", e)))
-                        w2.start()
-                    btn.clicked.connect(_dl)
-                    rl.addWidget(btn)
-                elif self._instance_path and is_user_downloaded(self._instance_path, it.key):
-                    btn = QPushButton("Удалить")
-                    btn.setObjectName("dangerBtn")
-                    def _rm(_c=False, key_str=it.key):
-                        if not self._instance_path:
-                            return
-                        remove_optional_item(self._instance_path, key_str)
-                        self._load_gfx_catalog()
-                    btn.clicked.connect(_rm)
-                    rl.addWidget(btn)
-                else:
-                    tag = QLabel("Установлен")
-                    tag.setStyleSheet(f"color:{PALETTE['success']}; font-size:11px; font-weight:700;")
-                    rl.addWidget(tag)
-                self.opt_gfx_box.addWidget(row_w)
+            def _update_bulk_btn() -> None:
+                cnt = sum(1 for cb, _ in selected_cbs if cb.isChecked())
+                bulk_btn.setText(f"Скачать выбранные ({cnt})")
+                bulk_btn.setEnabled(cnt > 0)
+
+            def _run_bulk_download() -> None:
+                chosen = [it for cb, it in selected_cbs if cb.isChecked()]
+                if not chosen or not self._instance_path:
+                    return
+                inst = self._instance_path
+                bulk_btn.setEnabled(False)
+                bulk_prog.setRange(0, len(chosen))
+                bulk_prog.setValue(0)
+                bulk_prog.setFormat("%v / %m (%p%)")
+                bulk_prog.setVisible(True)
+
+                def _bulk_task(log_cb=None, progress_cb=None):
+                    for idx, it_obj in enumerate(chosen, start=1):
+                        if log_cb:
+                            log_cb(f"[{idx}/{len(chosen)}] Скачиваю {it_obj.title}…")
+                        download_optional_item(inst, it_obj, log_cb=log_cb)
+                        if progress_cb:
+                            progress_cb(idx, len(chosen))
+                    return len(chosen)
+
+                wb = TaskWorker(_bulk_task, pass_callbacks=True)
+                self._workers.append(wb)
+                wb.progress_signal.connect(lambda c, t: (bulk_prog.setMaximum(max(1, t)), bulk_prog.setValue(c)))
+                wb.log_signal.connect(self.status_message.emit)
+                wb.done_signal.connect(lambda _n: (self._workers.remove(wb) if wb in self._workers else None, self._load_gfx_catalog()))
+                wb.error_signal.connect(lambda e: (self._workers.remove(wb) if wb in self._workers else None, bulk_prog.setVisible(False), QMessageBox.warning(self, "Ошибка", e)))
+                wb.start()
+
+            bulk_btn.clicked.connect(_run_bulk_download)
+
+            cols = QHBoxLayout()
+            cols.setSpacing(12)
+
+            def _build_col(title: str, col_items: list) -> QVBoxLayout:
+                cl = QVBoxLayout()
+                cl.setSpacing(6)
+                hdr = QLabel(f"<b>{title} ({len(col_items)})</b>")
+                hdr.setStyleSheet(f"color: {PALETTE['accent']}; font-size: 13px; padding-bottom: 2px;")
+                cl.addWidget(hdr)
+                if not col_items:
+                    empty = QLabel("Нет доступных для докачки")
+                    empty.setObjectName("mutedLabel")
+                    cl.addWidget(empty)
+                    cl.addStretch(1)
+                    return cl
+                for it in col_items:
+                    row_w = QFrame()
+                    row_w.setObjectName("modCard")
+                    rl = QHBoxLayout(row_w)
+                    rl.setContentsMargins(10, 6, 10, 6)
+                    rl.setSpacing(8)
+
+                    installed = False
+                    if mc_dir:
+                        sub = "shaderpacks" if it.kind == "shaderpack" else "resourcepacks"
+                        installed = (mc_dir / sub / Path(it.file.path).name).is_file()
+
+                    if not installed:
+                        cb = QCheckBox()
+                        cb.toggled.connect(lambda _c: _update_bulk_btn())
+                        rl.addWidget(cb)
+                        selected_cbs.append((cb, it))
+
+                    mb = it.file.size / (1024 * 1024)
+                    lbl = QLabel(f"<b>{it.title}</b> <span style='color:#6b768e;'>({mb:.1f} МБ)</span>")
+                    lbl.setWordWrap(True)
+                    rl.addWidget(lbl, 1)
+
+                    if not installed:
+                        btn = QPushButton("Скачать")
+                        btn.setObjectName("primaryBtn")
+                        def _dl(_c=False, item_obj=it):
+                            if not self._instance_path:
+                                return
+                            w2 = TaskWorker(download_optional_item, self._instance_path, item_obj, pass_callbacks=True)
+                            self._workers.append(w2)
+                            w2.done_signal.connect(lambda _s: (self._workers.remove(w2) if w2 in self._workers else None, self._load_gfx_catalog()))
+                            w2.error_signal.connect(lambda e: (self._workers.remove(w2) if w2 in self._workers else None, QMessageBox.warning(self, "Ошибка", e)))
+                            w2.start()
+                        btn.clicked.connect(_dl)
+                        rl.addWidget(btn)
+                    elif self._instance_path and is_user_downloaded(self._instance_path, it.key):
+                        btn = QPushButton("Удалить")
+                        btn.setObjectName("dangerBtn")
+                        def _rm(_c=False, key_str=it.key):
+                            if not self._instance_path:
+                                return
+                            remove_optional_item(self._instance_path, key_str)
+                            self._load_gfx_catalog()
+                        btn.clicked.connect(_rm)
+                        rl.addWidget(btn)
+                    else:
+                        tag = QLabel("Установлен")
+                        tag.setStyleSheet(f"color:{PALETTE['success']}; font-size:11px; font-weight:700;")
+                        rl.addWidget(tag)
+                    cl.addWidget(row_w)
+                cl.addStretch(1)
+                return cl
+
+            cols.addLayout(_build_col("Ресурспаки", rp_items), 1)
+            cols.addLayout(_build_col("Шейдеры", sh_items), 1)
+            self.opt_gfx_box.addLayout(cols)
 
         def _err(err: str):
             if worker in self._workers:
