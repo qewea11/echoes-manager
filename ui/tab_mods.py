@@ -90,7 +90,8 @@ class _CollapsibleCategory(QWidget):
         layout.addWidget(self.toggle_btn)
 
         self.body = QWidget()
-        self.body.setStyleSheet("background-color: transparent;")
+        self.body.setObjectName("categoryBody")
+        self.body.setStyleSheet("QWidget#categoryBody { background-color: transparent; }")
         self.body_layout = QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(4, 0, 0, 4)
         self.body_layout.setSpacing(6)
@@ -313,6 +314,11 @@ class ModsTab(QWidget):
                 btn_dl.setToolTip("Нажмите «Загрузить каталог», чтобы получить ссылки на докачку.")
             else:
                 btn_dl.setObjectName("primaryBtn")
+                btn_dl.setStyleSheet(
+                    f"QPushButton {{ background-color: {PALETTE['accent']}; color: #0f1117; "
+                    f"border: 1px solid {PALETTE['accent']}; border-radius: 7px; font-weight: 700; padding: 6px 14px; }}"
+                    f"QPushButton:hover {{ background-color: {PALETTE['accent_hover']}; }}"
+                )
                 btn_dl.setEnabled(True)
                 btn_dl.clicked.connect(lambda _c=False, it=cat_item: self._download_mod(it))
             row.addWidget(btn_dl)
